@@ -7,7 +7,6 @@ import type {
   Bookmark,
   Breadcrumb,
   DiskUsageResponse,
-  DockerContainer,
   DriveInfo,
   FileItem,
   FileRevision,
@@ -194,13 +193,6 @@ export const api = {
     a.remove();
     URL.revokeObjectURL(url);
   },
-  dockerContainers: () => request<{ containers: DockerContainer[] }>('/api/docker/containers'),
-  dockerLogs: (id: string, tail = 120) =>
-    request<{ id: string; logs: string }>(`/api/docker/containers/${encodeURIComponent(id)}/logs?tail=${tail}`),
-  dockerAction: (id: string, action: 'start' | 'stop' | 'restart') =>
-    request<{ ok: boolean; id: string; action: string }>(`/api/docker/containers/${encodeURIComponent(id)}/${action}`, {
-      method: 'POST',
-    }),
   listTags: () => request<{ tags: { tag: string; color: string; count: number }[] }>('/api/tags'),
   getPathTags: (path: string) =>
     request<{ tags: { tag: string; color: string; created_at: string }[] }>(

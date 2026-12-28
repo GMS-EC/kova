@@ -622,9 +622,9 @@ def test_system_metrics_endpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         assert "uptime_seconds" in data and data["uptime_seconds"] >= 0
 
 
-def test_export_db_smart_and_docker_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_export_db_and_smart_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import json
-    from unittest.mock import AsyncMock, MagicMock, patch
+    from unittest.mock import MagicMock, patch
     from fastapi.testclient import TestClient
     from app.database import init_db
     from app.main import app
@@ -636,7 +636,6 @@ def test_export_db_smart_and_docker_endpoints(tmp_path: Path, monkeypatch: pytes
     monkeypatch.setenv("ROOT_DIR", str(root_dir))
     monkeypatch.setenv("DATA_DIR", str(data_dir))
     monkeypatch.setenv("AUTH_ENABLED", "true")
-    monkeypatch.setenv("DOCKER_ENABLED", "false")
     monkeypatch.setenv("JWT_SECRET", "test-secret-v11-extras-1234567890-abcdef")
     init_db()
 
@@ -679,34 +678,7 @@ def test_export_db_smart_and_docker_endpoints(tmp_path: Path, monkeypatch: pytes
             assert sm_ok.json()["disks"][0]["model"] == "Samsung SSD"
             assert sm_ok.json()["disks"][0]["passed"] is True
 
-        # Docker deshabilitado -> 503
-        assert client.get("/api/docker/containers").status_code == 503
-
-        # Docker habilitado con mock de httpx
-        monkeypatch.setenv("DOCKER_ENABLED", "true")
-        mock_resp = MagicMock()
-        mock_resp.raise_for_status = MagicMock()
-        mock_resp.json = MagicMock(return_value=[
-            {
-                "Id": "1234567890abcdef123456",
-                "Names": ["/kova"],
-                "Image": "marcusm99/kova:latest",
-                "State": "running",
-                "Status": "Up 2 hours",
-                "Ports": [{"PublicPort": 8909, "PrivatePort": 8909, "Type": "tcp"}],
-            }
-        ])
-        mock_client = MagicMock()
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
-        mock_client.get = AsyncMock(return_value=mock_resp)
-
-        with patch("app.routers.docker_ctl._docker_client", return_value=mock_client):
-            dc = client.get("/api/docker/containers")
-            assert dc.status_code == 200, dc.text
-            assert dc.json()["containers"][0]["name"] == "kova"
-
-        # Editor no puede exportar DB ni gestionar Docker
+        # Editor no puede exportar DB
         client.post(
             "/api/users",
             json={"username": "ed2", "password": "EditorPassword123!", "role": "editor", "allowed_paths": [str(root_dir)]},
@@ -725,7 +697,6 @@ def test_export_db_smart_and_docker_endpoints(tmp_path: Path, monkeypatch: pytes
         with TestClient(app) as ed_client:
             assert ed_client.post("/api/auth/login", json={"username": "ed2", "password": "EditorPassword123!"}).status_code == 200
             assert ed_client.get("/api/system/export-db").status_code == 403
-            assert ed_client.get("/api/docker/containers").status_code == 403
             ed_tags = ed_client.get("/api/tags").json()["tags"]
             assert all(t["tag"] != "PrivadaAdmin" for t in ed_tags)
 

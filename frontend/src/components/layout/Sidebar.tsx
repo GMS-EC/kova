@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
-  Box,
   Check,
   ChevronDown,
   Database,
@@ -66,7 +65,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     mobileSidebarOpen,
     authEnabled,
     user,
-    systemInfo,
     setMobileSidebarOpen,
     setActiveNodeId,
     navigateTo,
@@ -432,21 +430,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <Activity className="w-4 h-4 shrink-0" strokeWidth={1.8} />
           <span className="truncate">{t('Monitor')}</span>
         </button>
-
-        {isAdmin && systemInfo?.docker_enabled && (
-          <button
-            type="button"
-            onClick={() => setActiveView('docker')}
-            className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13.5px] transition-colors ${
-              activeView === 'docker'
-                ? 'bg-[var(--bg-active)] text-[var(--text-active)] font-semibold'
-                : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)] font-medium'
-            }`}
-          >
-            <Box className="w-4 h-4 shrink-0" strokeWidth={1.8} />
-            <span className="truncate">Docker</span>
-          </button>
-        )}
 
         {sidebarTags.length > 0 && (
           <div className="px-2 py-1.5 space-y-1">

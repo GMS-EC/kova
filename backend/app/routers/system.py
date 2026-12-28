@@ -239,7 +239,6 @@ def system_info(user: dict = Depends(require_auth)) -> dict:
         "auth_enabled": settings.auth_enabled,
         "terminal_enabled": settings.terminal_enabled,
         "webdav_enabled": settings.webdav_enabled,
-        "docker_enabled": settings.docker_enabled,
         "max_edit_file_mb": settings.max_edit_file_mb,
         "local_ips": local_ips,
         "public_urls": settings.public_urls,

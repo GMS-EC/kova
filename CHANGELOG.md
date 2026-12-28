@@ -4,6 +4,11 @@ Todos los cambios notables de **Kova** se documentan en este archivo.
 
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y este proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.1.1] - 2026-12-28
+
+### Eliminado
+- **Panel de contenedores Docker (`DOCKER_ENABLED`, `DOCKER_SOCKET`):** eliminado para mantener Kova enfocado en la gestión de archivos y evitar montar `/var/run/docker.sock` (tareas que corresponden a herramientas dedicadas como Arcane o Portainer).
+
 ## [1.1.0] - 2026-12-28
 
 ### Añadido

@@ -58,9 +58,6 @@ const DuplicatesView = lazy(() =>
 const MonitorView = lazy(() =>
   import('./components/views/MonitorView').then((m) => ({ default: m.MonitorView }))
 );
-const DockerView = lazy(() =>
-  import('./components/views/DockerView').then((m) => ({ default: m.DockerView }))
-);
 const SettingsModal = lazy(() =>
   import('./components/modals/SettingsModal').then((m) => ({ default: m.SettingsModal }))
 );
@@ -767,7 +764,6 @@ function MainApp() {
           />
         )}
         {activeView === 'monitor' && <MonitorView />}
-        {activeView === 'docker' && <DockerView />}
         </Suspense>
         {activeView === 'explorer' && (
           <>

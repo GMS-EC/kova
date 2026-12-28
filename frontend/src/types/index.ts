@@ -159,7 +159,6 @@ export interface SystemInfo {
   auth_enabled: boolean;
   terminal_enabled?: boolean;
   webdav_enabled?: boolean;
-  docker_enabled?: boolean;
   max_edit_file_mb: number;
   local_ips: { interface: string; ip: string; kind: string }[];
   public_urls: string[];
@@ -421,16 +420,7 @@ export interface SmartStatus {
   disks: SmartDisk[];
 }
 
-export interface DockerContainer {
-  id: string;
-  name: string;
-  image: string;
-  state: string;
-  status: string;
-  ports: string[];
-}
-
-export type ActiveView = 'explorer' | 'trash' | 'shares' | 'disk-usage' | 'duplicates' | 'monitor' | 'docker';
+export type ActiveView = 'explorer' | 'trash' | 'shares' | 'disk-usage' | 'duplicates' | 'monitor';
 export type ViewMode = 'grid' | 'list';
 export type SortField = 'name' | 'date' | 'size' | 'type';
 export type SortOrder = 'asc' | 'desc';

@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import get_app_version, get_settings
 from .database import init_db
-from .routers import auth, backups, docker_ctl, fs, logs_ws, media, nodes, passkeys, search_index, shares, ssh_ws, system, tags, trash, uploads, users, watch_ws, webdav
+from .routers import auth, backups, fs, logs_ws, media, nodes, passkeys, search_index, shares, ssh_ws, system, tags, trash, uploads, users, watch_ws, webdav
 from .routers.backups import run_due_backups_and_alerts
 from .routers.nodes import close_proxy_client, parse_node_id, proxy_http_to_node
 from .routers.trash import purge_expired_trash
@@ -35,7 +35,6 @@ PROXYABLE_PREFIXES = (
     "/api/trash",
     "/api/tasks",
     "/api/tags",
-    "/api/docker/",
 )
 
 
@@ -169,7 +168,6 @@ app.include_router(watch_ws.router)
 app.include_router(ssh_ws.router)
 app.include_router(webdav.router)
 app.include_router(tags.router)
-app.include_router(docker_ctl.router)
 app.include_router(tasks_router)
 
 _static_dir = _resolve_static_dir()
