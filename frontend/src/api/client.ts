@@ -11,6 +11,8 @@ import type {
   FileItem,
   LocationInfo,
   MediaProbeResponse,
+  NodeRecord,
+  NodeTestResult,
   OfficePreviewResponse,
   PasskeyRecord,
   SearchFilters,
@@ -35,9 +37,30 @@ export class ApiError extends Error {
 }
 
 let unauthorizedHandler: (() => void) | null = null;
+let activeNodeId: number | null = null;
 
 export function setUnauthorizedHandler(fn: () => void) {
   unauthorizedHandler = fn;
+}
+
+export function setApiNodeId(id: number | null) {
+  activeNodeId = id;
+}
+
+function nodeHeaders(): Record<string, string> {
+  return activeNodeId !== null ? { 'X-Kova-Node': String(activeNodeId) } : {};
+}
+
+function appendNodeParam(url: string): string {
+  if (activeNodeId === null) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}node=${activeNodeId}`;
+}
+
+export function wsUrlWithNode(pathWithQuery: string): string {
+  const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
+  const base = `${proto}://${window.location.host}${pathWithQuery}`;
+  return appendNodeParam(base);
 }
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -46,6 +69,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
     ...options,
     headers: {
       ...(options?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...nodeHeaders(),
       ...(options?.headers || {}),
     },
   });
@@ -260,7 +284,9 @@ export const api = {
       `/api/fs/archive/list?path=${encodeURIComponent(path)}`
     ),
   archiveDownloadEntryUrl: (path: string, entry: string) =>
-    `/api/fs/archive/download-entry?path=${encodeURIComponent(path)}&entry=${encodeURIComponent(entry)}`,
+    appendNodeParam(
+      `/api/fs/archive/download-entry?path=${encodeURIComponent(path)}&entry=${encodeURIComponent(entry)}`
+    ),
   remoteDownload: (url: string, destination: string, filename?: string) =>
     request<{ ok: boolean; task_id: string; target_path: string }>('/api/fs/remote-download', {
       method: 'POST',
@@ -271,27 +297,31 @@ export const api = {
       `/api/fs/subtitles?path=${encodeURIComponent(path)}`
     ),
   subtitleTrackUrl: (path: string, offset = 0) =>
-    `/api/fs/subtitle-track?path=${encodeURIComponent(path)}&offset=${offset.toFixed(3)}`,
+    appendNodeParam(`/api/fs/subtitle-track?path=${encodeURIComponent(path)}&offset=${offset.toFixed(3)}`),
   mediaProbe: (path: string) =>
     request<MediaProbeResponse>(`/api/media/probe?path=${encodeURIComponent(path)}`),
   mediaStreamUrl: (path: string, audioIndex = 0, start = 0, transcodeVideo = false) =>
-    `/api/media/stream?path=${encodeURIComponent(path)}&audio_index=${audioIndex}&start=${start.toFixed(3)}&transcode_video=${transcodeVideo}`,
+    appendNodeParam(
+      `/api/media/stream?path=${encodeURIComponent(path)}&audio_index=${audioIndex}&start=${start.toFixed(3)}&transcode_video=${transcodeVideo}`
+    ),
   mediaSubtitleUrl: (path: string, streamIndex: number, offset = 0) =>
-    `/api/media/subtitle?path=${encodeURIComponent(path)}&stream_index=${streamIndex}&offset=${offset.toFixed(3)}`,
+    appendNodeParam(
+      `/api/media/subtitle?path=${encodeURIComponent(path)}&stream_index=${streamIndex}&offset=${offset.toFixed(3)}`
+    ),
   tree: (path: string) =>
     request<{ path: string; folders: { name: string; path: string }[] }>(
       `/api/fs/tree?path=${encodeURIComponent(path)}`
     ),
   downloadUrl: (path: string, inline = false) =>
-    `/api/fs/download?path=${encodeURIComponent(path)}&inline=${inline}`,
+    appendNodeParam(`/api/fs/download?path=${encodeURIComponent(path)}&inline=${inline}`),
   thumbnailUrl: (path: string) =>
-    `/api/fs/thumbnail?path=${encodeURIComponent(path)}`,
+    appendNodeParam(`/api/fs/thumbnail?path=${encodeURIComponent(path)}`),
 
   downloadZipBlob: async (paths: string[]) => {
     const res = await fetch('/api/fs/download-zip', {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...nodeHeaders() },
       body: JSON.stringify({ paths }),
     });
     if (!res.ok) throw new ApiError('No se pudo generar el archivo ZIP', res.status);
@@ -319,6 +349,9 @@ export const api = {
     const promise = new Promise<{ ok: boolean; size: number; item: FileItem }>((resolve, reject) => {
       xhr.open('POST', '/api/fs/upload', true);
       xhr.withCredentials = true;
+      if (activeNodeId !== null) {
+        xhr.setRequestHeader('X-Kova-Node', String(activeNodeId));
+      }
 
       xhr.upload.onprogress = (ev) => {
         if (!ev.lengthComputable) return;
@@ -383,6 +416,7 @@ export const api = {
         if (savedId) {
           const stRes = await fetch(`/api/fs/upload/${encodeURIComponent(savedId)}/status`, {
             credentials: 'include',
+            headers: nodeHeaders(),
             signal: controller.signal,
           });
           if (stRes.ok) {
@@ -441,6 +475,7 @@ export const api = {
               {
                 method: 'PUT',
                 credentials: 'include',
+                headers: nodeHeaders(),
                 body: blob,
                 signal: controller.signal,
               }
@@ -482,6 +517,7 @@ export const api = {
           void fetch(`/api/fs/upload/${encodeURIComponent(activeUploadId)}`, {
             method: 'DELETE',
             credentials: 'include',
+            headers: nodeHeaders(),
           }).catch(() => undefined);
           try {
             localStorage.removeItem(resumeKey);
@@ -671,4 +707,15 @@ export const api = {
     request<{ ok: boolean }>(`/api/users/${userId}/reset-2fa`, { method: 'POST' }),
   adminDeleteUserPasskeys: (userId: number) =>
     request<{ ok: boolean; removed: number }>(`/api/users/${userId}/passkeys`, { method: 'DELETE' }),
+
+  listNodes: () => request<{ nodes: NodeRecord[] }>('/api/nodes'),
+  createNode: (payload: { name: string; url: string; token?: string }) =>
+    request<{ node: NodeRecord; token: string; docker_compose: string }>('/api/nodes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteNode: (id: number) =>
+    request<{ ok: boolean }>(`/api/nodes/${id}`, { method: 'DELETE' }),
+  testNode: (id: number) =>
+    request<NodeTestResult>(`/api/nodes/${id}/test`, { method: 'POST' }),
 };

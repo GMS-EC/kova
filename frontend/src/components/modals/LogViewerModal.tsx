@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, Pause, Play, Trash2, X } from 'lucide-react';
-import { api } from '../../api/client';
+import { api, wsUrlWithNode } from '../../api/client';
 import { useI18n } from '../../i18n';
+import { useStore } from '../../store/useStore';
 import type { FileItem } from '../../types';
 
 interface LogViewerModalProps {
@@ -11,6 +12,7 @@ interface LogViewerModalProps {
 
 export const LogViewerModal: React.FC<LogViewerModalProps> = ({ item, onClose }) => {
   const { t } = useI18n();
+  const activeNodeId = useStore((s) => s.activeNodeId);
   const [lines, setLines] = useState<string[]>([]);
   const [paused, setPaused] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
@@ -24,9 +26,8 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({ item, onClose })
   }, [paused]);
 
   useEffect(() => {
-    const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(
-      `${proto}://${window.location.host}/ws/logs?path=${encodeURIComponent(item.path)}&lines=200`
+      wsUrlWithNode(`/ws/logs?path=${encodeURIComponent(item.path)}&lines=200`)
     );
     ws.onmessage = (ev) => {
       try {
@@ -40,7 +41,7 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({ item, onClose })
       }
     };
     return () => ws.close();
-  }, [item.path]);
+  }, [item.path, activeNodeId]);
 
   useEffect(() => {
     if (autoScroll) endRef.current?.scrollIntoView({ behavior: 'auto' });

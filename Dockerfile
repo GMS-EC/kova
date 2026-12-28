@@ -11,7 +11,7 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PORT=8080 \
+    PORT=8909 \
     ROOT_DIR=/data \
     DATA_DIR=/app/data
 
@@ -41,7 +41,7 @@ RUN groupadd -g ${PGID} kova && useradd -u ${PUID} -g ${PGID} -m -s /usr/sbin/no
 # Por defecto ejecuta como root para soportar /:/host y chown en servidores Linux.
 # Para despliegues restringidos sin root, activa `user: "${PUID:-1000}:${PGID:-1000}"` en docker-compose.yml.
 
-EXPOSE 8080
+EXPOSE 8909
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD curl -fsS http://127.0.0.1:${PORT}/api/health || exit 1

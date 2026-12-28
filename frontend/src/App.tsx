@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Info, Upload, X } from 'lucide-react';
-import { api, setUnauthorizedHandler } from './api/client';
+import { api, setUnauthorizedHandler, wsUrlWithNode } from './api/client';
 import { ContextMenu, type ContextMenuState } from './components/explorer/ContextMenu';
 import { FileGrid } from './components/explorer/FileGrid';
 import { FileList } from './components/explorer/FileList';
@@ -17,6 +17,7 @@ import { MoveCopyTreeModal } from './components/modals/MoveCopyTreeModal';
 import { PropertiesChmodModal } from './components/modals/PropertiesChmodModal';
 import { SettingsModal } from './components/modals/SettingsModal';
 import { AuthScreen } from './components/views/AuthScreen';
+import { ErrorPage } from './components/views/ErrorPage';
 import { PublicSharePage } from './components/views/PublicSharePage';
 import { useI18n } from './i18n';
 import { useStore } from './store/useStore';
@@ -75,9 +76,14 @@ const SplitPanePanel = lazy(() =>
 );
 
 export function App() {
-  const shareMatch = window.location.pathname.match(/^\/s\/([^/]+)/);
+  const pathname = window.location.pathname;
+  const shareMatch = pathname.match(/^\/s\/([^/]+)/);
   if (shareMatch) {
     return <PublicSharePage token={decodeURIComponent(shareMatch[1])} />;
+  }
+
+  if (pathname !== '/' && pathname !== '/index.html') {
+    return <ErrorPage variant="page_not_found" statusCode={404} path={pathname} />;
   }
 
   return <MainApp />;
@@ -101,6 +107,7 @@ function MainApp() {
     viewMode,
     bookmarks,
     systemInfo,
+    activeNodeId,
     toasts,
     setAuthState,
     setActiveView,
@@ -202,8 +209,7 @@ function MainApp() {
 
     const connect = () => {
       if (closed) return;
-      const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-      ws = new WebSocket(`${proto}://${window.location.host}/ws/tasks`);
+      ws = new WebSocket(wsUrlWithNode('/ws/tasks'));
       ws.onopen = () => {
         retryDelay = 1000;
       };
@@ -245,15 +251,14 @@ function MainApp() {
       if (timer) window.clearTimeout(timer);
       ws?.close();
     };
-  }, [authenticated, authEnabled]);
+  }, [authenticated, authEnabled, activeNodeId]);
 
   useEffect(() => {
     if ((!authenticated && authEnabled) || activeView !== 'explorer' || !currentPath) return;
     let closed = false;
     let debounceTimer: number | undefined;
-    const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(
-      `${proto}://${window.location.host}/ws/watch?path=${encodeURIComponent(currentPath)}`
+      wsUrlWithNode(`/ws/watch?path=${encodeURIComponent(currentPath)}`)
     );
     ws.onmessage = () => {
       if (closed) return;
@@ -268,7 +273,7 @@ function MainApp() {
       if (debounceTimer) window.clearTimeout(debounceTimer);
       ws.close();
     };
-  }, [authenticated, authEnabled, activeView, currentPath]);
+  }, [authenticated, authEnabled, activeView, currentPath, activeNodeId]);
 
   const uploadEntries = async (entries: DroppedFileEntry[]) => {
     if (!entries.length || !currentPath) return;

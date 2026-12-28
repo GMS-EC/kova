@@ -11,12 +11,15 @@ from pydantic import BaseModel, Field
 from ..config import get_settings
 from ..database import get_db, log_audit, utc_now_iso
 from ..security import authenticate_websocket, require_auth
+from .nodes import parse_node_id, proxy_websocket_to_node
 
 router = APIRouter(tags=["ssh"])
 
 
 def _is_admin(user: dict) -> bool:
     settings = get_settings()
+    if settings.kova_mode == "agent":
+        return user.get("role") == "admin"
     if not settings.auth_enabled:
         return True
     uid = user.get("id")
@@ -174,12 +177,18 @@ def delete_ssh_profile(
 @router.websocket("/ws/ssh")
 async def ssh_ws(websocket: WebSocket) -> None:
     settings = get_settings()
-    if not settings.terminal_enabled:
+    user = authenticate_websocket(websocket)
+    if user is None or not _is_admin(user):
         await websocket.close(code=1008)
         return
 
-    user = authenticate_websocket(websocket)
-    if user is None or not _is_admin(user):
+    if settings.kova_mode != "agent":
+        node_id = parse_node_id(websocket.query_params.get("node"))
+        if node_id is not None:
+            await proxy_websocket_to_node(websocket, node_id, user)
+            return
+
+    if not settings.terminal_enabled:
         await websocket.close(code=1008)
         return
 

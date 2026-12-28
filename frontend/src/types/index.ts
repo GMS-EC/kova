@@ -340,6 +340,23 @@ export interface SshProfile {
   created_at: string;
 }
 
+export interface NodeRecord {
+  id: number;
+  name: string;
+  url: string;
+  enabled: boolean;
+  created_at: string;
+}
+
+export interface NodeTestResult {
+  ok: boolean;
+  version?: string;
+  hostname?: string;
+  platform?: string;
+  latency_ms?: number;
+  error?: string;
+}
+
 export type ActiveView = 'explorer' | 'trash' | 'shares' | 'disk-usage' | 'duplicates';
 export type ViewMode = 'grid' | 'list';
 export type SortField = 'name' | 'date' | 'size' | 'type';

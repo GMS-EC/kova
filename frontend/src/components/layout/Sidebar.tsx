@@ -11,6 +11,7 @@ import {
   PieChart,
   PinOff,
   Plus,
+  Server,
   Settings,
   Share2,
   Terminal,
@@ -53,12 +54,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
     bookmarks,
     drives,
     locations,
+    nodes,
+    activeNodeId,
     currentPath,
     activeView,
     mobileSidebarOpen,
     authEnabled,
     user,
     setMobileSidebarOpen,
+    setActiveNodeId,
     navigateTo,
     setActiveView,
     refreshSidebar,
@@ -130,6 +134,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {nodes.length > 0 && (
+          <div className="mb-3 px-1">
+            <div className="relative flex items-center">
+              <Server className="w-3.5 h-3.5 text-[var(--accent)] absolute left-2.5 pointer-events-none" />
+              <select
+                aria-label={t('Cambiar servidor')}
+                value={activeNodeId === null ? '' : String(activeNodeId)}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  void setActiveNodeId(raw ? Number(raw) : null);
+                }}
+                className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12.5px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)] cursor-pointer truncate"
+              >
+                <option value="">{t('Servidor local')}</option>
+                {nodes.map((n) => (
+                  <option key={n.id} value={String(n.id)}>
+                    {n.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
 
         <div className="flex items-center justify-between px-2.5 mb-1.5">
           <h2 className="text-[11.5px] font-semibold text-[var(--text-secondary)]">{t('Archivos')}</h2>

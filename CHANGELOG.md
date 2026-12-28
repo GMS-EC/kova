@@ -40,6 +40,7 @@ Primera versión estable de **Kova**, explorador de archivos web y panel de admi
 - Servidor WebDAV integrado (opcional mediante `WEBDAV_ENABLED`).
 - Terminal SSH integrada para administradores (`xterm.js` + `paramiko`) con perfiles guardados (sin persistir contraseñas ni claves privadas) y visor de logs en vivo por WebSocket.
 - Copias de seguridad programadas, notificaciones por webhook (`ntfy` / Discord) y registro de auditoría con exportación CSV segura.
+- **Modo multi-servidor (Agente):** permite conectar varios servidores Linux a una instancia principal usando la misma imagen con `KOVA_MODE=agent` y `AGENT_TOKEN`, proxy HTTP/WebSocket streaming autenticado, selector de servidor en la barra lateral y pestaña **Servidores** en Ajustes (añadir, probar conexión/latencia, eliminar y copiar `docker-compose.yml`).
 
 #### Seguridad y usuarios
 - Sistema multiusuario con roles RBAC (`admin`, `editor`, `viewer`), restricción de carpetas permitidas por usuario y protección contra eliminación del último administrador activo.
@@ -55,9 +56,10 @@ Primera versión estable de **Kova**, explorador de archivos web y panel de admi
 - Ventana modal de **Ajustes** rediseñada con altura uniforme entre todas las pestañas, scroll interno y tarjeta de cambio de contraseña integrada en **Seguridad**.
 - Pestaña **Sobre** en Ajustes con detalles de la app, versión tomada automáticamente desde `CHANGELOG.md` y comprobador de actualizaciones en GitHub Releases con comando de actualización copiable para Docker Compose.
 - Diseño responsivo mejorado para teléfonos y tablets en cabecera, barra lateral, barra de herramientas, lista de archivos, cuadrícula y modales.
+- Páginas de error sobrias y bilingües para enlaces compartidos caducados (`410`), límite de descargas alcanzado (`410`), archivos eliminados (`404`), enlaces no encontrados (`404`) y rutas desconocidas (`404`).
 - Temas claro y oscuro con tipografías locales (`IBM Plex Sans` e `IBM Plex Mono`) sin dependencias externas.
 
 #### Despliegue, licencia y CI/CD
-- Empaquetado en imagen Docker multi-stage (`Dockerfile` + `docker-compose.yml`) con usuario no-root opcional (`kova`, `PUID`/`PGID`), `no-new-privileges:true`, `.env.example`, `.gitignore` y `.dockerignore`.
+- Empaquetado en imagen Docker multi-stage (`Dockerfile` + `docker-compose.yml`) en el puerto por defecto **`8909`**, con usuario no-root opcional (`kova`, `PUID`/`PGID`), `no-new-privileges:true`, `.env.example`, `.gitignore` y `.dockerignore`.
 - Flujo automático en GitHub Actions (`.github/workflows/release.yml`): validación con `pytest` y compilación de frontend en Pull Requests hacia `main`, publicación multi-arquitectura (`linux/amd64`, `linux/arm64`) en Docker Hub y creación automática del tag y Release en GitHub al hacer merge a `main`.
 - Licencia **GNU Affero General Public License v3.0 (AGPL-3.0)** y documentación bilingüe (Español / English) en `README.md`.

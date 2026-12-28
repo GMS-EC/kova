@@ -8,13 +8,13 @@ services:
     # Descomenta para ejecutar sin privilegios de root (recomendado si usas ./srv_data:/data en lugar de /:/host):
     # user: "${PUID:-1000}:${PGID:-1000}"
     ports:
-      - "${PORT:-8080}:8080"
+      - "${PORT:-8909}:8909"
     env_file:
       - path: .env
         required: false
     environment:
       - APP_NAME=${APP_NAME:-Kova}
-      - PORT=8080
+      - PORT=8909
       - ROOT_DIR=${ROOT_DIR:-/host}
       - DATA_DIR=/app/data
       - AUTH_ENABLED=${AUTH_ENABLED:-true}

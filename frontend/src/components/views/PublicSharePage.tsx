@@ -2,6 +2,25 @@ import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Download, File, Folder, Upload } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { formatBytes, formatDateSpanish } from '../../utils/format';
+import { ErrorPage, type ErrorVariant } from './ErrorPage';
+
+function classifyShareError(status: number | null, detail: string | null): ErrorVariant {
+  const low = (detail || '').toLowerCase();
+  if (status === 410) {
+    if (low.includes('expir')) return 'expired';
+    if (low.includes('límite') || low.includes('limite') || low.includes('limit') || low.includes('descarg')) {
+      return 'limit';
+    }
+    return 'expired';
+  }
+  if (status === 404) {
+    if (low.includes('ya no existe') || low.includes('recurso') || low.includes('archivo no encontrado') || low.includes('subcarpeta')) {
+      return 'deleted';
+    }
+    return 'link_not_found';
+  }
+  return 'generic';
+}
 
 interface PublicShareInfo {
   token: string;
@@ -32,6 +51,7 @@ export const PublicSharePage: React.FC<PublicSharePageProps> = ({ token }) => {
   const [subpath, setSubpath] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [errorStatus, setErrorStatus] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -42,6 +62,7 @@ export const PublicSharePage: React.FC<PublicSharePageProps> = ({ token }) => {
   const load = async (sub = '') => {
     setLoading(true);
     setError(null);
+    setErrorStatus(null);
     try {
       const res = await fetch(
         `/api/public/shares/${encodeURIComponent(token)}?subpath=${encodeURIComponent(sub)}`,
@@ -49,6 +70,7 @@ export const PublicSharePage: React.FC<PublicSharePageProps> = ({ token }) => {
       );
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
+        setErrorStatus(res.status);
         throw new Error(data.detail || `Error ${res.status}`);
       }
       const data = (await res.json()) as PublicShareInfo;
@@ -151,13 +173,12 @@ export const PublicSharePage: React.FC<PublicSharePageProps> = ({ token }) => {
 
   if (error && !info) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-sidebar)] px-4">
-        {langToggle}
-        <div className="max-w-sm w-full bg-[var(--bg-elevated)] rounded-3xl p-8 border border-[var(--border-menu)] text-center menu-shadow">
-          <h1 className="text-[18px] font-bold text-[var(--text-primary)] mb-2">{t('Enlace no disponible')}</h1>
-          <p className="text-[13.5px] text-[var(--text-secondary)]">{error}</p>
-        </div>
-      </div>
+      <ErrorPage
+        variant={classifyShareError(errorStatus, error)}
+        statusCode={errorStatus}
+        detail={error}
+        onRetry={() => void load('')}
+      />
     );
   }
 

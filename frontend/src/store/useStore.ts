@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { api } from '../api/client';
+import { api, setApiNodeId } from '../api/client';
 import type {
   ActiveView,
   AuthUser,
@@ -9,6 +9,7 @@ import type {
   DriveInfo,
   FileItem,
   LocationInfo,
+  NodeRecord,
   SortField,
   SortOrder,
   SystemInfo,
@@ -86,6 +87,8 @@ interface AppState {
   bookmarks: Bookmark[];
   drives: DriveInfo[];
   locations: LocationInfo[];
+  nodes: NodeRecord[];
+  activeNodeId: number | null;
 
   currentPath: string;
   breadcrumbs: Breadcrumb[];
@@ -114,6 +117,8 @@ interface AppState {
   setMobileSidebarOpen: (open: boolean) => void;
   loadBootstrap: () => Promise<void>;
   refreshSidebar: () => Promise<void>;
+  refreshNodes: () => Promise<void>;
+  setActiveNodeId: (id: number | null) => Promise<void>;
   navigateTo: (path?: string | null) => Promise<void>;
   refreshDir: () => Promise<void>;
   setSelectedPaths: (paths: string[], last?: string | null) => void;
@@ -152,6 +157,8 @@ export const useStore = create<AppState>((set, get) => ({
   bookmarks: [],
   drives: [],
   locations: [],
+  nodes: [],
+  activeNodeId: null,
 
   currentPath: '',
   breadcrumbs: [],
@@ -181,6 +188,14 @@ export const useStore = create<AppState>((set, get) => ({
 
   loadBootstrap: async () => {
     try {
+      const nodesRes = await api.listNodes().catch(() => ({ nodes: [] as NodeRecord[] }));
+      const currentNodeId = get().activeNodeId;
+      if (currentNodeId !== null && !nodesRes.nodes.some((n) => n.id === currentNodeId)) {
+        setApiNodeId(null);
+        set({ activeNodeId: null });
+      }
+      set({ nodes: nodesRes.nodes });
+
       const [info, bmRes, drvRes, locRes] = await Promise.all([
         api.systemInfo(),
         api.bookmarks(),
@@ -197,6 +212,36 @@ export const useStore = create<AppState>((set, get) => ({
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : 'Error al cargar el sistema', 'error');
     }
+  },
+
+  refreshNodes: async () => {
+    try {
+      const res = await api.listNodes();
+      const currentNodeId = get().activeNodeId;
+      set({ nodes: res.nodes });
+      if (currentNodeId !== null && !res.nodes.some((n) => n.id === currentNodeId)) {
+        await get().setActiveNodeId(null);
+      }
+    } catch {
+    }
+  },
+
+  setActiveNodeId: async (id) => {
+    setApiNodeId(id);
+    set({
+      activeNodeId: id,
+      activeView: 'explorer',
+      selectedPaths: [],
+      lastSelectedPath: null,
+      clipboard: null,
+      searchQuery: '',
+      searchResults: null,
+      currentPath: '',
+      breadcrumbs: [],
+      items: [],
+      mobileSidebarOpen: false,
+    });
+    await get().loadBootstrap();
   },
 
   refreshSidebar: async () => {

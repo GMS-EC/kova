@@ -311,8 +311,55 @@ def verify_share_access_token(jwt_token: str, share_token: str) -> bool:
         return False
 
 
+_VALID_AGENT_ROLES = {"admin", "editor", "viewer"}
+
+
+def _authenticate_agent_request(
+    token: str | None,
+    role_header: str | None,
+    user_header: str | None,
+) -> dict:
+    settings = get_settings()
+    if not settings.agent_token:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Agente no configurado (falta AGENT_TOKEN)",
+        )
+    if not token or not secrets.compare_digest(token.strip(), settings.agent_token):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token de agente inválido",
+        )
+    role = (role_header or "viewer").strip().lower()
+    if role not in _VALID_AGENT_ROLES:
+        role = "viewer"
+    username = (user_header or "agent").strip() or "agent"
+    return {
+        "id": 0,
+        "username": username,
+        "role": role,
+        "home_root": None,
+        "allowed_paths": [],
+        "totp_enabled": False,
+    }
+
+
 def authenticate_websocket(websocket: WebSocket) -> dict | None:
     settings = get_settings()
+    if settings.kova_mode == "agent":
+        token = (
+            websocket.headers.get("x-kova-agent-token")
+            or websocket.query_params.get("agent_token")
+        )
+        try:
+            return _authenticate_agent_request(
+                token,
+                websocket.headers.get("x-kova-forwarded-role"),
+                websocket.headers.get("x-kova-forwarded-user"),
+            )
+        except HTTPException:
+            return None
+
     origin = websocket.headers.get("origin")
     if origin:
         if origin.strip().lower() == "null":
@@ -350,6 +397,14 @@ def authenticate_websocket(websocket: WebSocket) -> dict | None:
 
 def get_current_user_optional(request: Request) -> dict | None:
     settings = get_settings()
+    if settings.kova_mode == "agent":
+        token = request.headers.get("x-kova-agent-token")
+        return _authenticate_agent_request(
+            token,
+            request.headers.get("x-kova-forwarded-role"),
+            request.headers.get("x-kova-forwarded-user"),
+        )
+
     if not settings.auth_enabled:
         return {
             "id": 0,
@@ -391,6 +446,15 @@ def require_write(user: dict = Depends(require_auth)) -> dict:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Tu usuario solo tiene permisos de lectura",
+        )
+    return user
+
+
+def require_admin(user: dict = Depends(require_auth)) -> dict:
+    if user.get("role") != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Solo los administradores pueden realizar esta acción",
         )
     return user
 

@@ -65,6 +65,8 @@ class Settings:
     webdav_enabled: bool = False
     upload_tmp_ttl_hours: int = 24
     cookie_name: str = "archivos_session"
+    kova_mode: str = "server"
+    agent_token: str = ""
 
     @property
     def db_path(self) -> Path:
@@ -131,7 +133,7 @@ def get_settings() -> Settings:
 
     return Settings(
         app_name=os.environ.get("APP_NAME", "Kova").strip() or "Kova",
-        port=int(os.environ.get("PORT", "8080")),
+        port=int(os.environ.get("PORT", "8909")),
         root_dir=root_dir,
         data_dir=data_dir,
         auth_enabled=_parse_bool(os.environ.get("AUTH_ENABLED"), True),
@@ -151,4 +153,6 @@ def get_settings() -> Settings:
         terminal_enabled=_parse_bool(os.environ.get("TERMINAL_ENABLED"), False),
         webdav_enabled=_parse_bool(os.environ.get("WEBDAV_ENABLED"), False),
         upload_tmp_ttl_hours=max(1, int(os.environ.get("UPLOAD_TMP_TTL_HOURS", "24"))),
+        kova_mode="agent" if os.environ.get("KOVA_MODE", "server").strip().lower() == "agent" else "server",
+        agent_token=os.environ.get("AGENT_TOKEN", "").strip(),
     )

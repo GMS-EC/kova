@@ -19,6 +19,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Server,
   Shield,
   Sun,
   Trash2,
@@ -28,7 +29,7 @@ import {
 import { api } from '../../api/client';
 import { useI18n } from '../../i18n';
 import { useStore } from '../../store/useStore';
-import type { AuditLogRecord, BackupJobRecord, PasskeyRecord, UpdateCheckResult, UserRecord } from '../../types';
+import type { AuditLogRecord, BackupJobRecord, NodeRecord, NodeTestResult, PasskeyRecord, UpdateCheckResult, UserRecord } from '../../types';
 import { createPasskeyCredential, isWebAuthnSupported } from '../../utils/webauthn';
 import { ModalShell } from './ModalShell';
 
@@ -37,7 +38,7 @@ interface SettingsModalProps {
   onLoggedOut: () => void;
 }
 
-type TabKey = 'general' | 'users' | 'audit' | '2fa' | 'backups' | 'about';
+type TabKey = 'general' | 'users' | 'audit' | '2fa' | 'backups' | 'servers' | 'about';
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedOut }) => {
   const {
@@ -53,6 +54,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
     bookmarks,
     locations,
     systemInfo,
+    refreshNodes,
     addToast,
   } = useStore();
 
@@ -101,6 +103,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [copiedUpdateCmd, setCopiedUpdateCmd] = useState(false);
 
+  const [nodes, setNodes] = useState<NodeRecord[]>([]);
+  const [nodeName, setNodeName] = useState('');
+  const [nodeUrl, setNodeUrl] = useState('');
+  const [nodeTokenInput, setNodeTokenInput] = useState('');
+  const [addingNode, setAddingNode] = useState(false);
+  const [createdCompose, setCreatedCompose] = useState<string | null>(null);
+  const [nodeTests, setNodeTests] = useState<Record<number, NodeTestResult | 'loading'>>({});
+  const [copiedCompose, setCopiedCompose] = useState(false);
+
   const availableFolders = Array.from(
     new Map(
       [
@@ -118,6 +129,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
       void api.listAuditLogs({ q: auditQuery || undefined, limit: 150 }).then((r) => setAuditLogs(r.logs)).catch(() => undefined);
     } else if (tab === '2fa') {
       void api.listPasskeys().then((r) => setPasskeys(r.passkeys)).catch(() => undefined);
+    } else if (tab === 'servers') {
+      void api.listNodes().then((r) => setNodes(r.nodes)).catch(() => undefined);
     } else if (tab === 'backups') {
       void api.listBackups().then((r) => setBackups(r.jobs)).catch(() => undefined);
       void api.getNotificationSettings().then((r) => {
@@ -318,7 +331,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
       ? [{ key: '2fa' as TabKey, label: t('Seguridad'), icon: <Shield className="w-3.5 h-3.5" /> }]
       : []),
     ...(isAdmin
-      ? [{ key: 'backups' as TabKey, label: t('Backups'), icon: <HardDrive className="w-3.5 h-3.5" /> }]
+      ? [
+          { key: 'backups' as TabKey, label: t('Backups'), icon: <HardDrive className="w-3.5 h-3.5" /> },
+          { key: 'servers' as TabKey, label: t('Servidores'), icon: <Server className="w-3.5 h-3.5" /> },
+        ]
       : []),
     { key: 'about', label: t('Sobre'), icon: <Info className="w-3.5 h-3.5" /> },
   ];
@@ -1231,6 +1247,192 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                 </button>
               </div>
             </form>
+          </div>
+        )}
+
+        {tab === 'servers' && (
+          <div className="space-y-4">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!nodeName.trim() || !nodeUrl.trim()) return;
+                setAddingNode(true);
+                try {
+                  const res = await api.createNode({
+                    name: nodeName.trim(),
+                    url: nodeUrl.trim(),
+                    token: nodeTokenInput.trim() || undefined,
+                  });
+                  setCreatedCompose(res.docker_compose);
+                  setNodeName('');
+                  setNodeUrl('');
+                  setNodeTokenInput('');
+                  const listRes = await api.listNodes();
+                  setNodes(listRes.nodes);
+                  await refreshNodes();
+                  addToast(t('Servidor añadido'), 'success');
+                } catch (err) {
+                  addToast(err instanceof Error ? err.message : t('No se pudo añadir el servidor'), 'error');
+                } finally {
+                  setAddingNode(false);
+                }
+              }}
+              className="p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5"
+            >
+              <p className="text-[13px] font-semibold text-[var(--text-primary)]">
+                {t('Añadir servidor remoto')}
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  required
+                  value={nodeName}
+                  onChange={(e) => setNodeName(e.target.value)}
+                  placeholder={t('Nombre del servidor (ej. VPS-01)')}
+                  className="px-3 py-1.5 rounded-xl border border-[var(--border-menu)] bg-[var(--bg-elevated)] text-[12.5px] outline-none"
+                />
+                <input
+                  required
+                  type="url"
+                  value={nodeUrl}
+                  onChange={(e) => setNodeUrl(e.target.value)}
+                  placeholder={t('URL del agente (ej. http://192.168.1.50:8090)')}
+                  className="px-3 py-1.5 rounded-xl border border-[var(--border-menu)] bg-[var(--bg-elevated)] text-[12px] font-mono outline-none"
+                />
+              </div>
+              <input
+                value={nodeTokenInput}
+                onChange={(e) => setNodeTokenInput(e.target.value)}
+                placeholder={t('Token opcional (se genera automático si se deja vacío)')}
+                className="w-full px-3 py-1.5 rounded-xl border border-[var(--border-menu)] bg-[var(--bg-elevated)] text-[12px] font-mono outline-none"
+              />
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={addingNode}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[var(--primary)] hover:bg-[var(--primary-hover)] disabled:opacity-60 text-white text-[12.5px] font-medium"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  {t('Añadir servidor')}
+                </button>
+              </div>
+            </form>
+
+            {createdCompose && (
+              <div className="p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--accent)]/40 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      {t('Configuración del agente (docker-compose.yml)')}
+                    </p>
+                    <p className="text-[11.5px] text-[var(--text-secondary)]">
+                      {t('Despliega este contenedor en el servidor remoto para conectarlo.')}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(createdCompose);
+                        setCopiedCompose(true);
+                        addToast(t('Compose copiado'), 'success');
+                        window.setTimeout(() => setCopiedCompose(false), 2000);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-active)] text-[var(--text-active)] text-[11.5px] font-medium"
+                    >
+                      {copiedCompose ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      {t('Copiar compose')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCreatedCompose(null)}
+                      className="px-2 py-1 rounded-lg text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                    >
+                      {t('Ocultar configuración')}
+                    </button>
+                  </div>
+                </div>
+                <pre className="p-3 rounded-xl bg-slate-950 text-slate-100 text-[11px] font-mono overflow-x-auto leading-relaxed">
+                  {createdCompose}
+                </pre>
+              </div>
+            )}
+
+            {nodes.length === 0 ? (
+              <div className="py-8 text-center text-[12.5px] text-[var(--text-secondary)]">
+                {t('No hay servidores remotos configurados.')}
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden">
+                {nodes.map((n) => {
+                  const st = nodeTests[n.id];
+                  return (
+                    <div key={n.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-[12.5px]">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-semibold text-[var(--text-primary)] truncate">{n.name}</span>
+                          {st && st !== 'loading' && (
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold ${
+                                st.ok
+                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                              }`}
+                            >
+                              {st.ok
+                                ? `${t('En línea')}${st.version ? ` v${st.version}` : ''}${st.latency_ms != null ? ` · ${st.latency_ms}ms` : ''}`
+                                : t('Sin conexión')}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] font-mono text-[var(--text-secondary)] truncate">{n.url}</p>
+                        {st && st !== 'loading' && !st.ok && st.error && (
+                          <p className="text-[11px] text-red-500 truncate">{st.error}</p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={st === 'loading'}
+                          onClick={async () => {
+                            setNodeTests((prev) => ({ ...prev, [n.id]: 'loading' }));
+                            try {
+                              const res = await api.testNode(n.id);
+                              setNodeTests((prev) => ({ ...prev, [n.id]: res }));
+                            } catch (err) {
+                              setNodeTests((prev) => ({
+                                ...prev,
+                                [n.id]: { ok: false, error: err instanceof Error ? err.message : 'Error' },
+                              }));
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg border border-[var(--border-menu)] text-[11.5px] font-medium hover:bg-[var(--bg-hover)] disabled:opacity-60"
+                        >
+                          {st === 'loading' ? t('Probando...') : t('Probar')}
+                        </button>
+                        <button
+                          type="button"
+                          title={t('Eliminar servidor')}
+                          onClick={async () => {
+                            try {
+                              await api.deleteNode(n.id);
+                              const listRes = await api.listNodes();
+                              setNodes(listRes.nodes);
+                              await refreshNodes();
+                              addToast(t('Servidor eliminado'), 'success');
+                            } catch (err) {
+                              addToast(err instanceof Error ? err.message : t('No se pudo eliminar el servidor'), 'error');
+                            }
+                          }}
+                          className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 

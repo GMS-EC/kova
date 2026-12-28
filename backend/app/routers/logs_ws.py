@@ -5,7 +5,9 @@ from pathlib import Path
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
+from ..config import get_settings
 from ..security import authenticate_websocket, get_allowed_roots, resolve_safe_path
+from .nodes import parse_node_id, proxy_websocket_to_node
 
 router = APIRouter(tags=["logs"])
 
@@ -36,6 +38,12 @@ async def logs_ws(
     if user is None:
         await websocket.close(code=1008)
         return
+
+    if get_settings().kova_mode != "agent":
+        node_id = parse_node_id(websocket.query_params.get("node"))
+        if node_id is not None:
+            await proxy_websocket_to_node(websocket, node_id, user)
+            return
 
     try:
         allowed_roots = await asyncio.to_thread(get_allowed_roots, user)

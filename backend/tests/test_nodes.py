@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.database import init_db
+from app.main import app
+
+
+@pytest.fixture()
+def env_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    root_dir = tmp_path / "root"
+    data_dir = tmp_path / "data"
+    root_dir.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (root_dir / "hello.txt").write_text("hola agente", encoding="utf-8")
+
+    monkeypatch.setenv("ROOT_DIR", str(root_dir))
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("JWT_SECRET", "test-secret-nodes-1234567890-abcdef-secure")
+    monkeypatch.setenv("KOVA_MODE", "server")
+    monkeypatch.setenv("AGENT_TOKEN", "")
+    init_db()
+    yield {"root_dir": root_dir, "data_dir": data_dir}
+
+
+def _setup_admin(client: TestClient) -> None:
+    res = client.post("/api/auth/setup", json={"username": "admin", "password": "Password123!"})
+    assert res.status_code == 200, res.text
+
+
+def test_nodes_crud_admin_and_token_hidden(env_setup):
+    with TestClient(app) as client:
+        assert client.get("/api/nodes").status_code == 401
+        _setup_admin(client)
+
+        create = client.post(
+            "/api/nodes",
+            json={"name": "VPS-01", "url": "http://10.0.0.5:8090/"},
+        )
+        assert create.status_code == 200, create.text
+        data = create.json()
+        assert data["node"]["name"] == "VPS-01"
+        assert data["node"]["url"] == "http://10.0.0.5:8090"
+        assert data["token"]
+        assert "KOVA_MODE=agent" in data["docker_compose"]
+        assert data["token"] in data["docker_compose"]
+
+        listed = client.get("/api/nodes")
+        assert listed.status_code == 200
+        nodes = listed.json()["nodes"]
+        assert len(nodes) == 1
+        assert "token" not in nodes[0]
+
+        node_id = nodes[0]["id"]
+        delete_res = client.delete(f"/api/nodes/{node_id}")
+        assert delete_res.status_code == 200
+        assert client.get("/api/nodes").json()["nodes"] == []
+
+
+def test_agent_mode_auth_and_rbac(env_setup, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("KOVA_MODE", "agent")
+    monkeypatch.setenv("AGENT_TOKEN", "")
+    root = env_setup["root_dir"]
+
+    with TestClient(app) as client:
+        res_unconfigured = client.get("/api/agent/ping")
+        assert res_unconfigured.status_code == 503
+
+        monkeypatch.setenv("AGENT_TOKEN", "super-agent-secret")
+        assert client.get("/api/agent/ping").status_code == 401
+        assert client.get("/api/agent/ping", headers={"X-Kova-Agent-Token": "wrong"}).status_code == 401
+
+        ping = client.get(
+            "/api/agent/ping",
+            headers={"X-Kova-Agent-Token": "super-agent-secret", "X-Kova-Forwarded-Role": "viewer"},
+        )
+        assert ping.status_code == 200
+        assert ping.json()["mode"] == "agent"
+
+        assert client.get("/").status_code == 404
+
+        listed = client.get(
+            "/api/fs/list",
+            params={"path": str(root)},
+            headers={"X-Kova-Agent-Token": "super-agent-secret", "X-Kova-Forwarded-Role": "viewer"},
+        )
+        assert listed.status_code == 200
+        assert any(it["name"] == "hello.txt" for it in listed.json()["items"])
+
+        viewer_mkdir = client.post(
+            "/api/fs/mkdir",
+            json={"parent_path": str(root), "name": "blocked"},
+            headers={"X-Kova-Agent-Token": "super-agent-secret", "X-Kova-Forwarded-Role": "viewer"},
+        )
+        assert viewer_mkdir.status_code == 403
+
+        editor_mkdir = client.post(
+            "/api/fs/mkdir",
+            json={"parent_path": str(root), "name": "allowed"},
+            headers={"X-Kova-Agent-Token": "super-agent-secret", "X-Kova-Forwarded-Role": "editor"},
+        )
+        assert editor_mkdir.status_code == 200
+        assert (root / "allowed").is_dir()
+
+
+def test_proxy_forwards_system_info_and_never_proxies_nodes(env_setup):
+    with TestClient(app) as client:
+        _setup_admin(client)
+        created = client.post(
+            "/api/nodes",
+            json={"name": "NAS-01", "url": "http://192.168.1.99:8090", "token": "nas-tok"},
+        )
+        node_id = created.json()["node"]["id"]
+
+        mock_res = MagicMock()
+        mock_res.status_code = 200
+        mock_res.headers = {"content-type": "application/json"}
+
+        async def _aiter_raw():
+            yield b'{"app_name":"Kova","root_dir":"/remote-host"}'
+
+        mock_res.aiter_raw = _aiter_raw
+        mock_res.aclose = AsyncMock()
+
+        mock_client = MagicMock()
+        mock_client.build_request = MagicMock(return_value=MagicMock())
+        mock_client.send = AsyncMock(return_value=mock_res)
+        mock_client.aclose = AsyncMock()
+
+        with patch("app.routers.nodes.httpx.AsyncClient", return_value=mock_client):
+            proxied = client.get("/api/system/info", headers={"X-Kova-Node": str(node_id)})
+            assert proxied.status_code == 200
+            assert proxied.json()["root_dir"] == "/remote-host"
+            call_kwargs = mock_client.build_request.call_args.kwargs
+            assert call_kwargs["url"] == "http://192.168.1.99:8090/api/system/info"
+            assert call_kwargs["headers"]["X-Kova-Agent-Token"] == "nas-tok"
+            assert call_kwargs["headers"]["X-Kova-Forwarded-Role"] == "admin"
+
+        nodes_res = client.get("/api/nodes", headers={"X-Kova-Node": str(node_id)})
+        assert nodes_res.status_code == 200
+        assert len(nodes_res.json()["nodes"]) == 1

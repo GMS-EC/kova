@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { KeyRound, Plus, Terminal, Trash2, X } from 'lucide-react';
-import { api } from '../../api/client';
+import { api, wsUrlWithNode } from '../../api/client';
 import { useI18n } from '../../i18n';
 import { useStore } from '../../store/useStore';
 import type { SshProfile } from '../../types';
@@ -30,6 +30,7 @@ export const TerminalModal: React.FC<TerminalModalProps> = ({
   onClose,
 }) => {
   const { t } = useI18n();
+  const activeNodeId = useStore((s) => s.activeNodeId);
   const addToast = useStore((s) => s.addToast);
   const targetDir = normalizeHostPath(cwd);
   const [connected, setConnected] = useState(false);
@@ -136,8 +137,7 @@ export const TerminalModal: React.FC<TerminalModalProps> = ({
       }
     };
 
-    const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-    const ws = new WebSocket(`${proto}://${window.location.host}/ws/ssh`);
+    const ws = new WebSocket(wsUrlWithNode('/ws/ssh'));
     wsRef.current = ws;
 
     ws.onopen = () => {
@@ -188,7 +188,7 @@ export const TerminalModal: React.FC<TerminalModalProps> = ({
       resizeObserver.disconnect();
       cleanupTerminal();
     };
-  }, [connected]);
+  }, [connected, activeNodeId]);
 
   const handleSaveProfile = async () => {
     if (!host.trim() || !username.trim()) {

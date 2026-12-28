@@ -54,10 +54,10 @@ services:
     security_opt:
       - no-new-privileges:true
     ports:
-      - "8080:8080"
+      - "8909:8909"
     environment:
       - APP_NAME=Kova
-      - PORT=8080
+      - PORT=8909
       - ROOT_DIR=/host
       - DATA_DIR=/app/data
       - AUTH_ENABLED=true
@@ -96,7 +96,7 @@ docker compose up -d
    docker compose up -d --build
    ```
 
-En ambos casos, abre `http://IP_DEL_SERVIDOR:8080` en tu navegador. En el primer arranque con `AUTH_ENABLED=true`, la pantalla inicial te pedirá crear la cuenta de administrador.
+En ambos casos, abre `http://IP_DEL_SERVIDOR:8909` en tu navegador. En el primer arranque con `AUTH_ENABLED=true`, la pantalla inicial te pedirá crear la cuenta de administrador.
 
 ### Montaje de discos y acceso al host
 
@@ -128,11 +128,39 @@ Los discos montados aparecen en la barra lateral (**Ubicación**) y también pue
   - Asegúrate de habilitar soporte para **WebSockets** (`/ws/*`) en tu proxy inverso.
   - **Passkeys (WebAuthn)** requieren un contexto seguro (`https://` o `http://localhost`).
 
+### Multi-servidor (Agente)
+
+Puedes conectar varios servidores Linux a una única instancia principal de Kova usando la misma imagen Docker en modo agente (`KOVA_MODE=agent`, sin interfaz web):
+
+1. En el Kova principal, ve a **Ajustes → Servidores** y añade el nombre y URL del servidor remoto (por ejemplo `http://192.168.1.50:8090` o tu IP de Tailscale/VPN).
+2. Copia el `docker-compose.yml` generado (incluye el `AGENT_TOKEN` único) y despliégalo en el servidor remoto:
+   ```yaml
+   services:
+     kova-agent:
+       image: marcusm99/kova:latest
+       container_name: kova-agent
+       restart: unless-stopped
+       security_opt:
+         - no-new-privileges:true
+       ports:
+         - "8090:8090"
+       environment:
+         - KOVA_MODE=agent
+         - AGENT_TOKEN=TU_TOKEN_GENERADO
+         - PORT=8090
+         - ROOT_DIR=/host
+         - DATA_DIR=/app/data
+       volumes:
+         - ./data:/app/data
+         - /:/host
+   ```
+3. Usa el selector de servidor en la barra lateral para cambiar entre tu servidor local y los nodos remotos en un clic.
+
 ### Variables de entorno principales
 
 | Variable | Por defecto | Descripción |
 | :--- | :--- | :--- |
-| `PORT` | `8080` | Puerto expuesto en el host |
+| `PORT` | `8909` | Puerto expuesto en el host |
 | `ROOT_DIR` | `/host` | Directorio raíz principal dentro del contenedor |
 | `AUTH_ENABLED` | `true` | Activa autenticación multiusuario y login |
 | `COOKIE_SECURE` | `false` | Marca la cookie de sesión como `Secure` (usar `true` con HTTPS) |
@@ -168,7 +196,7 @@ python -m venv backend/.venv
 # Linux: source backend/.venv/bin/activate
 pip install -r backend/requirements.txt
 pytest backend/tests/
-uvicorn app.main:app --app-dir backend --reload --port 8080
+uvicorn app.main:app --app-dir backend --reload --port 8909
 ```
 
 #### Frontend (React + Vite + TypeScript)
@@ -218,10 +246,10 @@ services:
     security_opt:
       - no-new-privileges:true
     ports:
-      - "8080:8080"
+      - "8909:8909"
     environment:
       - APP_NAME=Kova
-      - PORT=8080
+      - PORT=8909
       - ROOT_DIR=/host
       - DATA_DIR=/app/data
       - AUTH_ENABLED=true
@@ -260,7 +288,7 @@ docker compose up -d
    docker compose up -d --build
    ```
 
-In both cases, open `http://SERVER_IP:8080` in your browser. On the first launch with `AUTH_ENABLED=true`, you will be prompted to create the administrator account.
+In both cases, open `http://SERVER_IP:8909` in your browser. On the first launch with `AUTH_ENABLED=true`, you will be prompted to create the administrator account.
 
 ### Mounting Drives & Host Access
 
@@ -292,11 +320,39 @@ Mounted drives appear in the sidebar (**Locations**), and you can also add extra
   - Make sure **WebSockets** (`/ws/*`) are enabled on your reverse proxy.
   - **Passkeys (WebAuthn)** require a secure context (`https://` or `http://localhost`).
 
+### Multi-Server (Agent)
+
+You can connect multiple Linux servers to a single main Kova instance using the same Docker image in agent mode (`KOVA_MODE=agent`, headless with no web UI):
+
+1. In the main Kova instance, open **Settings → Servers** and add the remote server name and URL (for example `http://192.168.1.50:8090` or your Tailscale/VPN IP).
+2. Copy the generated `docker-compose.yml` (includes the unique `AGENT_TOKEN`) and deploy it on the remote server:
+   ```yaml
+   services:
+     kova-agent:
+       image: marcusm99/kova:latest
+       container_name: kova-agent
+       restart: unless-stopped
+       security_opt:
+         - no-new-privileges:true
+       ports:
+         - "8090:8090"
+       environment:
+         - KOVA_MODE=agent
+         - AGENT_TOKEN=YOUR_GENERATED_TOKEN
+         - PORT=8090
+         - ROOT_DIR=/host
+         - DATA_DIR=/app/data
+       volumes:
+         - ./data:/app/data
+         - /:/host
+   ```
+3. Use the server switcher in the sidebar to jump between your local server and remote nodes in one click.
+
 ### Main Environment Variables
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `PORT` | `8080` | Port exposed on the host |
+| `PORT` | `8909` | Port exposed on the host |
 | `ROOT_DIR` | `/host` | Primary root directory inside the container |
 | `AUTH_ENABLED` | `true` | Enables multi-user authentication and login |
 | `COOKIE_SECURE` | `false` | Marks the session cookie as `Secure` (set `true` on HTTPS) |
@@ -332,7 +388,7 @@ python -m venv backend/.venv
 # Linux: source backend/.venv/bin/activate
 pip install -r backend/requirements.txt
 pytest backend/tests/
-uvicorn app.main:app --app-dir backend --reload --port 8080
+uvicorn app.main:app --app-dir backend --reload --port 8909
 ```
 
 #### Frontend (React + Vite + TypeScript)

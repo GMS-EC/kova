@@ -185,6 +185,14 @@ async def tasks_ws(websocket: WebSocket) -> None:
     if user is None:
         await websocket.close(code=1008)
         return
+    from .config import get_settings
+    from .routers.nodes import parse_node_id, proxy_websocket_to_node
+
+    if get_settings().kova_mode != "agent":
+        node_id = parse_node_id(websocket.query_params.get("node"))
+        if node_id is not None:
+            await proxy_websocket_to_node(websocket, node_id, user)
+            return
     await task_manager.register_ws(websocket)
     try:
         while True:

@@ -12,16 +12,29 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import get_app_version, get_settings
 from .database import init_db
-from .routers import auth, backups, fs, logs_ws, media, passkeys, search_index, shares, ssh_ws, system, trash, uploads, users, watch_ws, webdav
+from .routers import auth, backups, fs, logs_ws, media, nodes, passkeys, search_index, shares, ssh_ws, system, trash, uploads, users, watch_ws, webdav
 from .routers.backups import run_due_backups_and_alerts
+from .routers.nodes import parse_node_id, proxy_http_to_node
 from .routers.trash import purge_expired_trash
 from .routers.uploads import cleanup_stale_uploads
+from .security import get_current_user_optional
 from .tasks import router as tasks_router, task_manager
 from .utils import prune_thumbnails_dir
 
 logger = logging.getLogger("kova")
 
 MUTATING_METHODS = {"POST", "PUT", "DELETE", "PATCH"}
+PROXYABLE_PREFIXES = (
+    "/api/system/",
+    "/api/locations",
+    "/api/sidebar/",
+    "/api/fs/",
+    "/api/uploads",
+    "/api/search/",
+    "/api/media/",
+    "/api/trash",
+    "/api/tasks",
+)
 
 
 def _resolve_static_dir() -> Path | None:
@@ -103,6 +116,26 @@ async def security_headers_and_origin_middleware(request: Request, call_next):
                     content={"detail": "Origen de la petición no permitido"},
                 )
 
+    if settings.kova_mode != "agent" and request.url.path.startswith(PROXYABLE_PREFIXES):
+        node_id = parse_node_id(
+            request.headers.get("x-kova-node") or request.query_params.get("node")
+        )
+        if node_id is not None:
+            try:
+                user = get_current_user_optional(request)
+            except HTTPException as exc:
+                return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+            if user is None:
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Sesión no iniciada o expirada"},
+                )
+            response = await proxy_http_to_node(request, node_id, user)
+            response.headers.setdefault("X-Content-Type-Options", "nosniff")
+            response.headers.setdefault("Referrer-Policy", "same-origin")
+            response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+            return response
+
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "same-origin")
@@ -118,6 +151,7 @@ def health() -> dict:
 app.include_router(auth.router)
 app.include_router(passkeys.router)
 app.include_router(users.router)
+app.include_router(nodes.router)
 app.include_router(system.router)
 app.include_router(uploads.router)
 app.include_router(search_index.router)
@@ -139,6 +173,9 @@ if _static_dir is not None and (_static_dir / "assets").exists():
 
 @app.get("/{full_path:path}")
 def spa_fallback(full_path: str):
+    if get_settings().kova_mode == "agent":
+        raise HTTPException(status_code=404, detail="Modo agente activo (sin interfaz web)")
+
     if full_path.startswith("api/") or full_path.startswith("ws/"):
         raise HTTPException(status_code=404, detail="Endpoint no encontrado")
 
