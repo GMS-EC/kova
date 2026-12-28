@@ -198,3 +198,80 @@ def test_proxy_forwards_system_info_and_never_proxies_nodes(env_setup):
         nodes_res = client.get("/api/nodes", headers={"X-Kova-Node": str(node_id)})
         assert nodes_res.status_code == 200
         assert len(nodes_res.json()["nodes"]) == 1
+
+
+def test_user_allowed_nodes_and_audit_limits(env_setup):
+    with TestClient(app) as client:
+        _setup_admin(client)
+        created = client.post(
+            "/api/nodes",
+            json={"name": "EDGE-01", "url": "http://192.168.1.55:8909", "token": "edge-tok"},
+        )
+        node_id = created.json()["node"]["id"]
+
+        user_res = client.post(
+            "/api/users",
+            json={
+                "username": "alice",
+                "password": "Password123!",
+                "role": "editor",
+                "allowed_paths": [str(env_setup["root_dir"])],
+                "allowed_nodes": [],
+            },
+        )
+        assert user_res.status_code == 200, user_res.text
+        alice_id = user_res.json()["user"]["id"]
+        assert user_res.json()["user"]["allowed_nodes"] == []
+
+        with TestClient(app) as alice_client:
+            login = alice_client.post(
+                "/api/auth/login",
+                json={"username": "alice", "password": "Password123!"},
+            )
+            assert login.status_code == 200
+            assert alice_client.get("/api/nodes").json()["nodes"] == []
+            denied = alice_client.get("/api/system/info", headers={"X-Kova-Node": str(node_id)})
+            assert denied.status_code == 403
+
+            upd = client.put(
+                f"/api/users/{alice_id}",
+                json={"allowed_nodes": [node_id]},
+            )
+            assert upd.status_code == 200
+            assert upd.json()["user"]["allowed_nodes"] == [node_id]
+
+            visible = alice_client.get("/api/nodes").json()["nodes"]
+            assert len(visible) == 1
+            assert visible[0]["id"] == node_id
+
+            mock_res = MagicMock()
+            mock_res.status_code = 200
+            mock_res.headers = {"content-type": "application/json"}
+
+            async def _aiter_raw():
+                yield b'{"ok":true}'
+
+            mock_res.aiter_raw = _aiter_raw
+            mock_res.aclose = AsyncMock()
+
+            mock_client = MagicMock()
+            mock_client.build_request = MagicMock(return_value=MagicMock())
+            mock_client.send = AsyncMock(return_value=mock_res)
+            mock_client.aclose = AsyncMock()
+
+            with patch("app.routers.nodes.httpx.AsyncClient", return_value=mock_client):
+                allowed = alice_client.get("/api/system/info", headers={"X-Kova-Node": str(node_id)})
+                assert allowed.status_code == 200
+
+        from app.database import log_audit
+        for i in range(60):
+            log_audit("test_action", username="admin", details=f"entry {i}")
+
+        audit_list = client.get("/api/audit")
+        assert audit_list.status_code == 200
+        assert len(audit_list.json()["logs"]) == 50
+
+        csv_res = client.get("/api/audit/export")
+        assert csv_res.status_code == 200
+        csv_lines = [ln for ln in csv_res.text.splitlines() if ln.strip()]
+        assert len(csv_lines) >= 61

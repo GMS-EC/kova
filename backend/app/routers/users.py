@@ -36,6 +36,7 @@ class UserCreateRequest(BaseModel):
     role: Literal["admin", "editor", "viewer"] = "editor"
     home_root: str | None = None
     allowed_paths: list[str] = Field(default_factory=list)
+    allowed_nodes: list[int] = Field(default_factory=list)
     is_active: bool = True
 
 
@@ -43,8 +44,20 @@ class UserUpdateRequest(BaseModel):
     role: Literal["admin", "editor", "viewer"] | None = None
     home_root: str | None = None
     allowed_paths: list[str] | None = None
+    allowed_nodes: list[int] | None = None
     is_active: bool | None = None
     password: str | None = Field(default=None, min_length=4, max_length=256)
+
+
+def _normalize_node_ids(values: list[int]) -> list[int]:
+    seen: set[int] = set()
+    result: list[int] = []
+    for v in values:
+        num = int(v)
+        if num > 0 and num not in seen:
+            seen.add(num)
+            result.append(num)
+    return result
 
 
 def _serialize_user(row: dict) -> dict:
@@ -57,12 +70,22 @@ def _serialize_user(row: dict) -> dict:
                 parsed_paths = [str(p) for p in loaded if p]
         except (ValueError, TypeError):
             parsed_paths = []
+    raw_nodes = row.get("allowed_nodes")
+    parsed_nodes: list[int] = []
+    if raw_nodes:
+        try:
+            loaded_nodes = json.loads(raw_nodes)
+            if isinstance(loaded_nodes, list):
+                parsed_nodes = _normalize_node_ids(loaded_nodes)
+        except (ValueError, TypeError):
+            parsed_nodes = []
     return {
         "id": int(row["id"]),
         "username": row["username"],
         "role": row.get("role") or "admin",
         "home_root": row.get("home_root"),
         "allowed_paths": parsed_paths,
+        "allowed_nodes": parsed_nodes,
         "is_active": bool(row.get("is_active", 1)),
         "totp_enabled": bool(row.get("totp_enabled", 0)),
         "passkey_count": int(row.get("passkey_count") or 0),
@@ -75,7 +98,7 @@ def list_users(_admin: dict = Depends(_require_admin)) -> dict:
     with get_db() as conn:
         rows = conn.execute(
             """
-            SELECT u.id, u.username, u.role, u.home_root, u.allowed_paths,
+            SELECT u.id, u.username, u.role, u.home_root, u.allowed_paths, u.allowed_nodes,
                    u.is_active, u.totp_enabled, u.created_at,
                    (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = u.id) AS passkey_count
             FROM users u
@@ -93,6 +116,7 @@ def create_user(payload: UserCreateRequest, request: Request, admin: dict = Depe
 
     pw_hash = hash_password(payload.password)
     allowed_json = json.dumps(payload.allowed_paths)
+    allowed_nodes_json = json.dumps(_normalize_node_ids(payload.allowed_nodes))
     home_root = payload.home_root or (payload.allowed_paths[0] if payload.allowed_paths else None)
 
     with get_db() as conn:
@@ -101,14 +125,14 @@ def create_user(payload: UserCreateRequest, request: Request, admin: dict = Depe
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="El usuario ya existe")
         cursor = conn.execute(
             """
-            INSERT INTO users (username, password_hash, role, home_root, allowed_paths, is_active, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO users (username, password_hash, role, home_root, allowed_paths, allowed_nodes, is_active, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (username, pw_hash, payload.role, home_root, allowed_json, 1 if payload.is_active else 0, utc_now_iso()),
+            (username, pw_hash, payload.role, home_root, allowed_json, allowed_nodes_json, 1 if payload.is_active else 0, utc_now_iso()),
         )
         new_id = int(cursor.lastrowid)
         row = conn.execute(
-            "SELECT id, username, role, home_root, allowed_paths, is_active, totp_enabled, created_at FROM users WHERE id = ?",
+            "SELECT id, username, role, home_root, allowed_paths, allowed_nodes, is_active, totp_enabled, created_at FROM users WHERE id = ?",
             (new_id,),
         ).fetchone()
 
@@ -143,6 +167,9 @@ def update_user(user_id: int, payload: UserUpdateRequest, request: Request, admi
             if payload.home_root is None and payload.allowed_paths:
                 fields.append("home_root = ?")
                 params.append(payload.allowed_paths[0])
+        if payload.allowed_nodes is not None:
+            fields.append("allowed_nodes = ?")
+            params.append(json.dumps(_normalize_node_ids(payload.allowed_nodes)))
         if payload.is_active is not None:
             fields.append("is_active = ?")
             params.append(1 if payload.is_active else 0)
@@ -158,7 +185,7 @@ def update_user(user_id: int, payload: UserUpdateRequest, request: Request, admi
 
         updated = conn.execute(
             """
-            SELECT u.id, u.username, u.role, u.home_root, u.allowed_paths,
+            SELECT u.id, u.username, u.role, u.home_root, u.allowed_paths, u.allowed_nodes,
                    u.is_active, u.totp_enabled, u.created_at,
                    (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = u.id) AS passkey_count
             FROM users u WHERE u.id = ?
@@ -255,7 +282,7 @@ def delete_user(user_id: int, request: Request, admin: dict = Depends(_require_a
 def list_audit_logs(
     action: str | None = Query(default=None),
     q: str | None = Query(default=None),
-    limit: int = Query(default=200, ge=1, le=1000),
+    limit: int = Query(default=50, ge=1, le=1000),
     _admin: dict = Depends(_require_admin),
 ) -> dict:
     where: list[str] = []
@@ -289,7 +316,7 @@ def _csv_safe_cell(value: object) -> object:
 def export_audit_csv(_admin: dict = Depends(_require_admin)) -> StreamingResponse:
     with get_db() as conn:
         rows = conn.execute(
-            "SELECT id, timestamp, username, ip, action, target_path, details FROM audit_logs ORDER BY id DESC LIMIT 5000"
+            "SELECT id, timestamp, username, ip, action, target_path, details FROM audit_logs ORDER BY id DESC"
         ).fetchall()
 
     buf = io.StringIO()

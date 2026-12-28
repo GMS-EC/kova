@@ -72,11 +72,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
   const [newUserPassword, setNewUserPassword] = useState('');
   const [newUserRole, setNewUserRole] = useState<'admin' | 'editor' | 'viewer'>('editor');
   const [newUserPaths, setNewUserPaths] = useState<string[]>([]);
+  const [newUserNodes, setNewUserNodes] = useState<number[]>([]);
   const [editingUser, setEditingUser] = useState<UserRecord | null>(null);
   const [editRole, setEditRole] = useState<'admin' | 'editor' | 'viewer'>('editor');
   const [editActive, setEditActive] = useState(true);
   const [editPassword, setEditPassword] = useState('');
   const [editPaths, setEditPaths] = useState<string[]>([]);
+  const [editNodes, setEditNodes] = useState<number[]>([]);
 
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
   const [auditQuery, setAuditQuery] = useState('');
@@ -138,8 +140,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
   useEffect(() => {
     if (tab === 'users') {
       void api.listUsers().then((r) => setUsers(r.users)).catch(() => undefined);
+      void api.listNodes().then((r) => setNodes(r.nodes)).catch(() => undefined);
     } else if (tab === 'audit') {
-      void api.listAuditLogs({ q: auditQuery || undefined, limit: 150 }).then((r) => setAuditLogs(r.logs)).catch(() => undefined);
+      void api.listAuditLogs({ q: auditQuery || undefined, limit: 50 }).then((r) => setAuditLogs(r.logs)).catch(() => undefined);
     } else if (tab === '2fa') {
       void api.listPasskeys().then((r) => setPasskeys(r.passkeys)).catch(() => undefined);
     } else if (tab === 'servers') {
@@ -216,6 +219,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
     setNewUserPaths((prev) => (prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path]));
   };
 
+  const toggleNewUserNode = (id: number) => {
+    setNewUserNodes((prev) => (prev.includes(id) ? prev.filter((n) => n !== id) : [...prev, id]));
+  };
+
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -224,10 +231,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
         password: newUserPassword,
         role: newUserRole,
         allowed_paths: newUserPaths,
+        allowed_nodes: newUserNodes,
       });
       setNewUserName('');
       setNewUserPassword('');
       setNewUserPaths([]);
+      setNewUserNodes([]);
       const r = await api.listUsers();
       setUsers(r.users);
       addToast('Usuario creado', 'success');
@@ -579,6 +588,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                 </div>
               </div>
 
+              {nodes.length > 0 && (
+                <div>
+                  <p className="text-[12px] text-[var(--text-secondary)] mb-1.5">
+                    {t('Servidores remotos permitidos:')}
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-28 overflow-y-auto p-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+                    {nodes.map((n) => (
+                      <label key={n.id} className="flex items-center gap-2 text-[12px] cursor-pointer truncate">
+                        <input
+                          type="checkbox"
+                          checked={newUserNodes.includes(n.id)}
+                          onChange={() => toggleNewUserNode(n.id)}
+                          className="accent-[var(--primary)]"
+                        />
+                        <span className="truncate" title={n.url}>{n.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="flex justify-end">
                 <button
                   type="submit"
@@ -617,6 +647,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                     </p>
                     <p className="text-[11.5px] text-[var(--text-secondary)] truncate">
                       {u.allowed_paths.length ? u.allowed_paths.join(', ') : t('Todas las rutas')}
+                      {u.role !== 'admin' && (u.allowed_nodes?.length ?? 0) > 0 && (
+                        <span>
+                          {' · '}
+                          {(u.allowed_nodes || [])
+                            .map((id) => nodes.find((n) => n.id === id)?.name || `#${id}`)
+                            .join(', ')}
+                        </span>
+                      )}
                     </p>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
@@ -629,6 +667,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                         setEditActive(u.is_active);
                         setEditPassword('');
                         setEditPaths(u.allowed_paths);
+                        setEditNodes(u.allowed_nodes || []);
                       }}
                       className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--primary)] hover:bg-[var(--bg-hover)]"
                     >
@@ -664,6 +703,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                       role: editRole,
                       is_active: editActive,
                       allowed_paths: editPaths,
+                      allowed_nodes: editNodes,
                       ...(editPassword.trim() ? { password: editPassword.trim() } : {}),
                     })
                     .then(async () => {
@@ -740,6 +780,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                     ))}
                   </div>
                 </div>
+                {nodes.length > 0 && (
+                  <div>
+                    <p className="text-[12px] text-[var(--text-secondary)] mb-1.5">
+                      {t('Servidores remotos permitidos:')}
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-28 overflow-y-auto p-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+                      {nodes.map((n) => (
+                        <label key={n.id} className="flex items-center gap-2 text-[12px] cursor-pointer truncate">
+                          <input
+                            type="checkbox"
+                            checked={editNodes.includes(n.id)}
+                            onChange={() =>
+                              setEditNodes((prev) =>
+                                prev.includes(n.id) ? prev.filter((id) => id !== n.id) : [...prev, n.id]
+                              )
+                            }
+                            className="accent-[var(--primary)]"
+                          />
+                          <span className="truncate" title={n.url}>{n.name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--border-subtle)]">
                   <div className="flex flex-wrap items-center gap-2">
                     {editingUser.totp_enabled && (
@@ -798,14 +862,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
         )}
 
         {tab === 'audit' && (
-          <div className="space-y-3">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-col h-full gap-3">
+            <div className="flex items-center gap-2 shrink-0">
               <input
                 value={auditQuery}
                 onChange={(e) => setAuditQuery(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
-                    void api.listAuditLogs({ q: auditQuery || undefined }).then((r) => setAuditLogs(r.logs));
+                    void api.listAuditLogs({ q: auditQuery || undefined, limit: 50 }).then((r) => setAuditLogs(r.logs));
                   }
                 }}
                 placeholder={t('Filtrar por usuario, ruta o IP...')}
@@ -813,13 +877,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
               />
               <a
                 href={api.auditExportUrl()}
+                title={t('Descargar todo el historial en CSV')}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--border-menu)] text-[12px] font-medium hover:bg-[var(--bg-hover)]"
               >
                 <Download className="w-3.5 h-3.5" />
                 CSV
               </a>
             </div>
-            <div className="max-h-72 overflow-y-auto rounded-2xl border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] text-[12px]">
+            <p className="text-[11.5px] text-[var(--text-secondary)] shrink-0">
+              {t('Mostrando los últimos 50 registros. Descarga el CSV para obtener el historial completo.')}
+            </p>
+            <div className="flex-1 min-h-0 overflow-y-auto rounded-2xl border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] text-[12px]">
               {auditLogs.length === 0 ? (
                 <p className="py-6 text-center text-[var(--text-secondary)]">{t('Sin registros todavía.')}</p>
               ) : (

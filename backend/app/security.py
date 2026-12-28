@@ -35,12 +35,43 @@ def _parse_allowed_paths(raw: str | None) -> list[str]:
     return []
 
 
+def _parse_allowed_nodes(raw: str | None) -> list[int]:
+    if not raw:
+        return []
+    try:
+        loaded = json.loads(raw)
+        if isinstance(loaded, list):
+            seen: set[int] = set()
+            result: list[int] = []
+            for item in loaded:
+                try:
+                    num = int(item)
+                except (ValueError, TypeError):
+                    continue
+                if num > 0 and num not in seen:
+                    seen.add(num)
+                    result.append(num)
+            return result
+    except (ValueError, TypeError):
+        pass
+    return []
+
+
+def user_can_access_node(user: dict | None, node_id: int) -> bool:
+    if user is None:
+        return False
+    if user.get("role") == "admin":
+        return True
+    allowed = user.get("allowed_nodes") or []
+    return int(node_id) in allowed
+
+
 def _load_user_record(user_id: int | None) -> dict | None:
     if user_id is None:
         return None
     with get_db() as conn:
         row = conn.execute(
-            "SELECT id, username, role, home_root, allowed_paths, is_active, totp_enabled, token_version FROM users WHERE id = ?",
+            "SELECT id, username, role, home_root, allowed_paths, allowed_nodes, is_active, totp_enabled, token_version FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
     if row is None or not row["is_active"]:
@@ -51,6 +82,7 @@ def _load_user_record(user_id: int | None) -> dict | None:
         "role": row["role"] or "admin",
         "home_root": row["home_root"],
         "allowed_paths": _parse_allowed_paths(row["allowed_paths"]),
+        "allowed_nodes": _parse_allowed_nodes(row["allowed_nodes"]),
         "totp_enabled": bool(row["totp_enabled"]),
         "token_version": int(row["token_version"] or 0),
     }
@@ -340,6 +372,7 @@ def _authenticate_agent_request(
         "role": role,
         "home_root": None,
         "allowed_paths": [],
+        "allowed_nodes": [],
         "totp_enabled": False,
     }
 
@@ -376,6 +409,7 @@ def authenticate_websocket(websocket: WebSocket) -> dict | None:
             "role": "admin",
             "home_root": None,
             "allowed_paths": [],
+            "allowed_nodes": [],
             "totp_enabled": False,
         }
 
@@ -412,6 +446,7 @@ def get_current_user_optional(request: Request) -> dict | None:
             "role": "admin",
             "home_root": None,
             "allowed_paths": [],
+            "allowed_nodes": [],
             "totp_enabled": False,
         }
 

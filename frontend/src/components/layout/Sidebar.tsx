@@ -212,12 +212,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                       }`}
                     >
-                      <span className="min-w-0">
-                        <span className="block truncate">{n.name}</span>
-                        <span className="block truncate font-mono text-[10.5px] text-[var(--text-secondary)] font-normal">
-                          {n.url}
-                        </span>
-                      </span>
+                      <span className="truncate">{n.name}</span>
                       {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
                     </button>
                   );

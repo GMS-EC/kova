@@ -11,6 +11,7 @@ export interface UserRecord {
   role: 'admin' | 'editor' | 'viewer';
   home_root: string | null;
   allowed_paths: string[];
+  allowed_nodes?: number[];
   is_active: boolean;
   totp_enabled: boolean;
   passkey_count?: number;

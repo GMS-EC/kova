@@ -590,6 +590,7 @@ export const api = {
     password: string;
     role: 'admin' | 'editor' | 'viewer';
     allowed_paths: string[];
+    allowed_nodes?: number[];
     is_active?: boolean;
   }) =>
     request<{ ok: boolean; user: UserRecord }>('/api/users', {
@@ -601,6 +602,7 @@ export const api = {
     payload: {
       role?: 'admin' | 'editor' | 'viewer';
       allowed_paths?: string[];
+      allowed_nodes?: number[];
       is_active?: boolean;
       password?: string;
     }

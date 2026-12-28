@@ -225,6 +225,7 @@ def init_db(db_path: Path | None = None) -> None:
             ("role", "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'admin'"),
             ("home_root", "ALTER TABLE users ADD COLUMN home_root TEXT"),
             ("allowed_paths", "ALTER TABLE users ADD COLUMN allowed_paths TEXT"),
+            ("allowed_nodes", "ALTER TABLE users ADD COLUMN allowed_nodes TEXT"),
             ("is_active", "ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1"),
             ("totp_secret", "ALTER TABLE users ADD COLUMN totp_secret TEXT"),
             ("totp_enabled", "ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0"),

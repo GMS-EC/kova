@@ -17,7 +17,7 @@ from starlette.background import BackgroundTask
 
 from ..config import get_app_version, get_settings
 from ..database import get_db, log_audit
-from ..security import require_admin, require_auth
+from ..security import require_admin, require_auth, user_can_access_node
 
 router = APIRouter(tags=["nodes"])
 
@@ -147,11 +147,14 @@ def agent_ping(_user: dict = Depends(require_auth)) -> dict:
 
 
 @router.get("/api/nodes")
-def list_nodes(_user: dict = Depends(require_auth)) -> dict:
+def list_nodes(user: dict = Depends(require_auth)) -> dict:
     with get_db() as conn:
         rows = conn.execute(
             "SELECT id, name, url, enabled, created_at FROM nodes ORDER BY name ASC"
         ).fetchall()
+    if user.get("role") != "admin":
+        allowed = set(user.get("allowed_nodes") or [])
+        rows = [r for r in rows if int(r["id"]) in allowed]
     return {
         "nodes": [
             {
@@ -353,6 +356,11 @@ def _filtered_query_string(items: list[tuple[str, str]]) -> str:
 
 
 async def proxy_http_to_node(request: Request, node_id: int, user: dict) -> Response:
+    if not user_can_access_node(user, node_id):
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "No tienes permiso para acceder a este servidor"},
+        )
     node = get_active_node(node_id)
     if node is None:
         return JSONResponse(status_code=404, content={"detail": "Servidor remoto no encontrado"})
@@ -410,6 +418,9 @@ async def proxy_http_to_node(request: Request, node_id: int, user: dict) -> Resp
 
 
 async def proxy_websocket_to_node(websocket: WebSocket, node_id: int, user: dict) -> None:
+    if not user_can_access_node(user, node_id):
+        await websocket.close(code=4403)
+        return
     node = get_active_node(node_id)
     if node is None:
         await websocket.close(code=1008, reason="Servidor no encontrado")
