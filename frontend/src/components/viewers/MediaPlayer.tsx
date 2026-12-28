@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../api/client';
 import { tDynamic, useI18n } from '../../i18n';
+import { useStore } from '../../store/useStore';
 import type { FileItem, MediaProbeResponse, MediaSubtitleTrack } from '../../types';
 
 interface MediaPlayerProps {
@@ -89,6 +90,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   onClose,
 }) => {
   const { t } = useI18n();
+  const addToast = useStore((s) => s.addToast);
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const subInputRef = useRef<HTMLInputElement>(null);
@@ -99,6 +101,7 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
   const [selectedAudio, setSelectedAudio] = useState(0);
   const [selectedSubId, setSelectedSubId] = useState<string>('');
   const [localSub, setLocalSub] = useState<{ id: string; name: string; url: string } | null>(null);
+  const [resolvedSubUrl, setResolvedSubUrl] = useState<string>('');
   const [forceVideoTranscode, setForceVideoTranscode] = useState(false);
 
   const [seekOffset, setSeekOffset] = useState(0);
@@ -283,6 +286,66 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
     return '';
   }, [selectedSubId, localSub, probe, item.path, useFfmpeg, seekOffset]);
 
+  useEffect(() => {
+    let cancelled = false;
+    let createdBlobUrl = '';
+
+    if (!activeSubUrl) {
+      setResolvedSubUrl('');
+      const v = videoRef.current;
+      if (v) {
+        for (let i = 0; i < v.textTracks.length; i += 1) {
+          v.textTracks[i].mode = 'disabled';
+        }
+      }
+      return;
+    }
+
+    if (activeSubUrl.startsWith('blob:')) {
+      setResolvedSubUrl(activeSubUrl);
+      return;
+    }
+
+    fetch(activeSubUrl, { credentials: 'include' })
+      .then(async (res) => {
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || `HTTP ${res.status}`);
+        }
+        return await res.text();
+      })
+      .then((vttText) => {
+        if (cancelled) return;
+        const normalized = vttText.trimStart().startsWith('WEBVTT')
+          ? vttText
+          : `WEBVTT\n\n${vttText}`;
+        const blob = new Blob([normalized], { type: 'text/vtt;charset=utf-8' });
+        createdBlobUrl = URL.createObjectURL(blob);
+        setResolvedSubUrl(createdBlobUrl);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setResolvedSubUrl('');
+        addToast(err instanceof Error ? err.message : t('No se pudieron cargar los subtítulos'), 'error');
+      });
+
+    return () => {
+      cancelled = true;
+      if (createdBlobUrl) URL.revokeObjectURL(createdBlobUrl);
+    };
+  }, [activeSubUrl]);
+
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    const timer = window.setTimeout(() => {
+      for (let i = 0; i < v.textTracks.length; i += 1) {
+        v.textTracks[i].mode = resolvedSubUrl ? 'showing' : 'disabled';
+      }
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [resolvedSubUrl, videoSrc]);
+
   const totalDuration = useFfmpeg ? probe?.duration || 0 : (probe?.duration || nativeDuration || 0);
   const effectiveTime = useFfmpeg ? seekOffset + currentTime : currentTime;
   const displayTime = scrubValue !== null ? scrubValue : effectiveTime;
@@ -463,13 +526,21 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
           }}
           className="w-full h-full object-contain bg-black cursor-pointer"
         >
-          {activeSubUrl && (
+          {resolvedSubUrl && (
             <track
-              key={activeSubUrl}
+              key={resolvedSubUrl}
               kind="subtitles"
-              src={activeSubUrl}
+              src={resolvedSubUrl}
               label={t('Subtítulos')}
               default
+              onLoad={() => {
+                const v = videoRef.current;
+                if (v) {
+                  for (let i = 0; i < v.textTracks.length; i += 1) {
+                    v.textTracks[i].mode = 'showing';
+                  }
+                }
+              }}
             />
           )}
         </video>
@@ -490,11 +561,6 @@ export const MediaPlayer: React.FC<MediaPlayerProps> = ({
         >
           <div className="min-w-0 flex items-center gap-2.5 flex-1">
             <span className="truncate font-medium text-[14px] drop-shadow">{item.name}</span>
-            {useFfmpeg && (
-              <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-cyan-500/25 text-cyan-200 border border-cyan-400/30">
-                {forceVideoTranscode ? 'FFmpeg H.264' : t('FFmpeg Directo')}
-              </span>
-            )}
           </div>
           <div className="flex items-center gap-1 shrink-0">
             <a

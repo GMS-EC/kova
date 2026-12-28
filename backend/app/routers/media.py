@@ -412,11 +412,12 @@ def extract_embedded_subtitle(
                     "pipe:1",
                 ],
                 capture_output=True,
-                timeout=30,
+                timeout=120,
                 check=True,
             )
             vtt_text = proc.stdout.decode("utf-8", errors="replace")
-            cached_vtt.write_text(vtt_text, encoding="utf-8")
+            if vtt_text.strip():
+                cached_vtt.write_text(vtt_text, encoding="utf-8")
         except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

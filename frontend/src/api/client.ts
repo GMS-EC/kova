@@ -551,18 +551,23 @@ export const api = {
       access_urls: string[];
       smb_shares: SmbShareRecord[];
     }>('/api/shares/smb/status'),
-  smbGenerate: (name: string, path: string, read_only: boolean) =>
+  smbGenerate: (name: string, path: string, read_only: boolean, guest_ok = true) =>
     request<{
       name: string;
       path: string;
+      host_path?: string;
       read_only: boolean;
+      guest_ok?: boolean;
+      auto_applied?: boolean;
+      smb_conf_path?: string | null;
+      reloaded?: boolean;
       smb_conf: string;
       setup_command: string;
       windows_url: string;
       unix_url: string;
     }>('/api/shares/smb/generate', {
       method: 'POST',
-      body: JSON.stringify({ name, path, read_only }),
+      body: JSON.stringify({ name, path, read_only, guest_ok }),
     }),
   deleteSmbShare: (id: number) =>
     request<{ ok: boolean }>(`/api/shares/smb/${id}`, { method: 'DELETE' }),
@@ -718,4 +723,6 @@ export const api = {
     request<{ ok: boolean }>(`/api/nodes/${id}`, { method: 'DELETE' }),
   testNode: (id: number) =>
     request<NodeTestResult>(`/api/nodes/${id}/test`, { method: 'POST' }),
+  getNodeCompose: (id: number) =>
+    request<{ name: string; url: string; docker_compose: string }>(`/api/nodes/${id}/compose`),
 };

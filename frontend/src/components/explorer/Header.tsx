@@ -103,23 +103,6 @@ export const Header: React.FC<HeaderProps> = ({
     await runSearch(value);
   };
 
-  const handleCloseButton = () => {
-    if (searchOpen || searchQuery) {
-      setSearchOpen(false);
-      setFiltersOpen(false);
-      setSearchQuery('');
-      setSearchResults(null);
-      return;
-    }
-    if (selectedPaths.length > 0) {
-      clearSelection();
-      return;
-    }
-    if (systemInfo?.root_dir && currentPath !== systemInfo.root_dir) {
-      void navigateTo(systemInfo.root_dir);
-    }
-  };
-
   return (
     <header className="sticky top-0 z-20 h-14 px-3 sm:px-4 md:px-6 flex items-center justify-between gap-2 sm:gap-4 bg-[var(--bg-canvas)] border-b border-[var(--border-subtle)]">
       <div className={`flex items-center gap-1.5 sm:gap-2 min-w-0 ${searchOpen ? 'hidden sm:flex sm:flex-1' : 'flex-1'}`}>
@@ -376,17 +359,6 @@ export const Header: React.FC<HeaderProps> = ({
             }}
           />
         </div>
-
-        <span className="h-5 w-px bg-[var(--border-subtle)] mx-0.5 hidden sm:inline-block" />
-
-        <button
-          type="button"
-          onClick={handleCloseButton}
-          title={selectedPaths.length > 0 ? t('Limpiar selección') : t('Ir a Root')}
-          className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <X className="w-4 h-4" strokeWidth={2} />
-        </button>
       </div>
     </header>
   );

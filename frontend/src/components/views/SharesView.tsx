@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   Copy,
+  Download,
   ExternalLink,
   File as FileIcon,
   Folder,
@@ -31,16 +32,86 @@ export const SharesView: React.FC = () => {
   const [smbdAvailable, setSmbdAvailable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [qrShare, setQrShare] = useState<ShareRecord | null>(null);
+  const qrContainerRef = useRef<HTMLDivElement>(null);
 
   const [smbName, setSmbName] = useState('');
   const [smbPath, setSmbPath] = useState(systemInfo?.root_dir || '');
   const [smbReadOnly, setSmbReadOnly] = useState(false);
+  const [smbGuestOk, setSmbGuestOk] = useState(true);
   const [smbResult, setSmbResult] = useState<{
     smb_conf: string;
     setup_command: string;
     windows_url: string;
     unix_url: string;
+    auto_applied?: boolean;
+    smb_conf_path?: string | null;
+    reloaded?: boolean;
+    guest_ok?: boolean;
   } | null>(null);
+
+  const renderQrPngBlob = async (): Promise<Blob | null> => {
+    const svg = qrContainerRef.current?.querySelector('svg');
+    if (!svg) return null;
+    const xml = new XMLSerializer().serializeToString(svg);
+    const svgBlob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(svgBlob);
+    try {
+      const img = new Image();
+      img.src = url;
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('No se pudo renderizar el QR'));
+      });
+      const pad = 24;
+      const size = 512;
+      const canvas = document.createElement('canvas');
+      canvas.width = size + pad * 2;
+      canvas.height = size + pad * 2;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, pad, pad, size, size);
+      return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  };
+
+  const triggerQrDownload = (blob: Blob, name: string) => {
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objUrl;
+    a.download = `kova-qr-${name.replace(/[^A-Za-z0-9._-]/g, '_')}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(objUrl);
+  };
+
+  const handleCopyQr = async () => {
+    if (!qrShare) return;
+    const blob = await renderQrPngBlob();
+    if (!blob) return;
+    try {
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        addToast(t('Código QR copiado como imagen'), 'success');
+        return;
+      }
+    } catch {
+    }
+    triggerQrDownload(blob, qrShare.name);
+    addToast(t('No se pudo copiar la imagen; se descargó el QR'), 'info');
+  };
+
+  const handleDownloadQr = async () => {
+    if (!qrShare) return;
+    const blob = await renderQrPngBlob();
+    if (!blob) return;
+    triggerQrDownload(blob, qrShare.name);
+    addToast(t('QR descargado'), 'success');
+  };
 
   const loadData = async () => {
     setLoading(true);
@@ -83,7 +154,7 @@ export const SharesView: React.FC = () => {
   const handleGenerateSmb = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await api.smbGenerate(smbName.trim(), smbPath.trim(), smbReadOnly);
+      const res = await api.smbGenerate(smbName.trim(), smbPath.trim(), smbReadOnly, smbGuestOk);
       setSmbResult(res);
       await loadData();
       addToast(t('Configuración Samba generada'), 'success');
@@ -401,16 +472,27 @@ export const SharesView: React.FC = () => {
                   />
                 </div>
               </div>
-              <div className="flex items-center justify-between pt-2">
-                <label className="flex items-center gap-2 text-[13px] text-[var(--text-primary)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={smbReadOnly}
-                    onChange={(e) => setSmbReadOnly(e.target.checked)}
-                    className="accent-[var(--primary)]"
-                  />
-                  {t('Solo lectura')}
-                </label>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <div className="flex flex-wrap items-center gap-4">
+                  <label className="flex items-center gap-2 text-[13px] text-[var(--text-primary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={smbReadOnly}
+                      onChange={(e) => setSmbReadOnly(e.target.checked)}
+                      className="accent-[var(--primary)]"
+                    />
+                    {t('Solo lectura')}
+                  </label>
+                  <label className="flex items-center gap-2 text-[13px] text-[var(--text-primary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={smbGuestOk}
+                      onChange={(e) => setSmbGuestOk(e.target.checked)}
+                      className="accent-[var(--primary)]"
+                    />
+                    {t('Acceso sin contraseña (invitado)')}
+                  </label>
+                </div>
                 <button
                   type="submit"
                   className="px-4 py-2 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-hover)] active:scale-[0.98] text-white text-[13px] font-medium transition-all"
@@ -420,8 +502,29 @@ export const SharesView: React.FC = () => {
               </div>
             </form>
 
+            <div className="p-3.5 rounded-2xl bg-[var(--bg-sidebar)] border border-[var(--border-subtle)] text-[12.5px] text-[var(--text-secondary)] space-y-1">
+              <p className="font-semibold text-[var(--text-primary)]">
+                {t('¿Con qué usuario y contraseña se entra por Samba?')}
+              </p>
+              <p className="leading-relaxed">
+                {t('Samba no utiliza la contraseña web de Kova. Con acceso de invitado entras sin contraseña; si lo desactivas, usa un usuario de Linux/Samba (créalo en el host con sudo smbpasswd -a usuario).')}
+              </p>
+            </div>
+
             {smbResult && (
               <div className="space-y-4 p-5 rounded-2xl bg-[var(--bg-sidebar)] border border-[var(--border-subtle)] text-[13px]">
+                {smbResult.auto_applied && smbResult.smb_conf_path && (
+                  <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/60 text-[12.5px] text-emerald-800 dark:text-emerald-200">
+                    <p className="font-medium">
+                      {t('Configuración guardada automáticamente en {path}', { path: smbResult.smb_conf_path })}
+                    </p>
+                    <p className="text-[12px] opacity-90">
+                      {smbResult.reloaded
+                        ? t('Servicio Samba recargado automáticamente.')
+                        : t('Recarga Samba en el host para aplicar los cambios.')}
+                    </p>
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex items-center justify-between gap-2">
                     <div className="min-w-0">
@@ -491,13 +594,31 @@ export const SharesView: React.FC = () => {
       {qrShare && (
         <ModalShell title={qrShare.name} onClose={() => setQrShare(null)} maxWidth="max-w-xs">
           <div className="flex flex-col items-center gap-4">
-            <div className="p-4 bg-white rounded-2xl border border-slate-100">
+            <div ref={qrContainerRef} className="p-4 bg-white rounded-2xl border border-slate-100">
               <QRCodeSVG value={`${window.location.origin}/s/${qrShare.token}`} size={180} />
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 w-full">
+              <button
+                type="button"
+                onClick={() => void handleCopyQr()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-menu)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[12.5px] font-medium"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                {t('Copiar QR')}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDownloadQr()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-menu)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[12.5px] font-medium"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {t('Descargar QR')}
+              </button>
             </div>
             <button
               type="button"
               onClick={() => void copyText(`${window.location.origin}/s/${qrShare.token}`, t('Enlace copiado'))}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white text-[13px] font-medium"
+              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white text-[13px] font-medium"
             >
               <Copy className="w-3.5 h-3.5" />
               {t('Copiar enlace')}

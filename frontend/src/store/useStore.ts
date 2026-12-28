@@ -187,6 +187,7 @@ export const useStore = create<AppState>((set, get) => ({
   setMobileSidebarOpen: (open) => set({ mobileSidebarOpen: open }),
 
   loadBootstrap: async () => {
+    set({ loadingItems: true });
     try {
       const nodesRes = await api.listNodes().catch(() => ({ nodes: [] as NodeRecord[] }));
       const currentNodeId = get().activeNodeId;

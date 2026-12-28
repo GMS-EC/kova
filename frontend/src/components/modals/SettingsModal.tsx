@@ -340,7 +340,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
   ];
 
   return (
-    <ModalShell title={t('Ajustes')} onClose={onClose} maxWidth="max-w-2xl">
+    <ModalShell title={t('Ajustes')} onClose={onClose} maxWidth="max-w-3xl">
       <div className="flex flex-col h-[min(560px,calc(100dvh-7.5rem))]">
         <div className="shrink-0 flex items-center gap-1 border-b border-[var(--border-subtle)] overflow-x-auto no-scrollbar mb-4">
           {tabs.map((t) => (
@@ -348,7 +348,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
               key={t.key}
               type="button"
               onClick={() => setTab(t.key)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-[12.5px] font-medium border-b-2 whitespace-nowrap shrink-0 transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-2.5 text-[12.5px] font-medium border-b-2 whitespace-nowrap shrink-0 transition-colors ${
                 tab === t.key
                   ? 'border-[var(--accent)] text-[var(--accent)]'
                   : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -872,72 +872,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                   </div>
                 </div>
 
-                <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4 space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-[13.5px] font-semibold text-[var(--text-primary)]">{t('Actualizaciones')}</p>
-                  <p className="text-[12px] text-[var(--text-secondary)]">
-                    {t('Consulta los últimos releases en GitHub')}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={checkingUpdate}
-                  onClick={() => void handleCheckUpdate()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--border-menu)] text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60 shrink-0"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
-                  {checkingUpdate ? t('Comprobando...') : t('Comprobar')}
-                </button>
-              </div>
-
-              {updateInfo?.update_available ? (
-                <div className="rounded-xl border border-amber-300 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/35 p-3 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-[12.5px] font-semibold text-amber-900 dark:text-amber-200">
-                      {t('Nueva versión disponible: {latest} (actual {current})', {
-                        latest: `v${updateInfo.latest_version}`,
-                        current: `v${updateInfo.current_version}`,
-                      })}
-                    </p>
-                    <a
-                      href={updateInfo.release_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[12px] font-medium text-amber-800 dark:text-amber-300 hover:underline"
-                    >
-                      {t('Ver novedades')}
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] px-3 py-2">
-                    <code className="text-[11.5px] font-mono text-[var(--text-primary)] truncate">
-                      docker compose pull &amp;&amp; docker compose up -d
-                    </code>
-                    <button
-                      type="button"
-                      onClick={handleCopyUpdateCmd}
-                      title={t('Copiar comando')}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] shrink-0"
-                    >
-                      {copiedUpdateCmd ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                      {copiedUpdateCmd ? t('Copiado') : t('Copiar')}
-                    </button>
-                  </div>
-                </div>
-              ) : updateInfo?.checked ? (
-                <p className="text-[12.5px] text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
-                  <Check className="w-4 h-4 shrink-0" />
-                  {t('Estás usando la última versión disponible.')}
-                </p>
-              ) : updateInfo && !updateInfo.checked ? (
-                <p className="text-[12px] text-[var(--text-secondary)]">
-                  {t('No se pudo comprobar en GitHub (modo offline o sin acceso a internet).')}
-                </p>
-              ) : null}
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-[11.5px] font-medium text-[var(--text-secondary)] mb-1">
                       {t('Nueva contraseña')}
@@ -1282,6 +1217,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
               <p className="text-[13px] font-semibold text-[var(--text-primary)]">
                 {t('Añadir servidor remoto')}
               </p>
+              <p className="text-[11.5px] text-[var(--text-secondary)] leading-relaxed">
+                {t('Deja el campo de token vacío para que Kova genere uno automáticamente. Al añadir el servidor, te mostraremos el docker-compose.yml listo para pegar en el equipo remoto.')}
+              </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   required
@@ -1390,6 +1328,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                         )}
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const res = await api.getNodeCompose(n.id);
+                              setCreatedCompose(res.docker_compose);
+                            } catch (err) {
+                              addToast(err instanceof Error ? err.message : t('Error'), 'error');
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg border border-[var(--border-menu)] text-[11.5px] font-medium hover:bg-[var(--bg-hover)]"
+                        >
+                          {t('Ver compose')}
+                        </button>
                         <button
                           type="button"
                           disabled={st === 'loading'}

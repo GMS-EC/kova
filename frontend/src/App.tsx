@@ -177,15 +177,24 @@ function MainApp() {
   const checkAuth = async () => {
     try {
       const st = await api.authStatus();
-      setAuthState({
-        authLoading: false,
-        authEnabled: st.auth_enabled,
-        setupRequired: st.setup_required,
-        authenticated: st.authenticated,
-        user: st.user,
-      });
-      if (!st.auth_enabled || st.authenticated) {
+      const willBoot = !st.auth_enabled || st.authenticated;
+      if (willBoot) {
+        setAuthState({
+          authEnabled: st.auth_enabled,
+          setupRequired: st.setup_required,
+          authenticated: st.authenticated,
+          user: st.user,
+        });
         await loadBootstrap();
+        setAuthState({ authLoading: false });
+      } else {
+        setAuthState({
+          authLoading: false,
+          authEnabled: st.auth_enabled,
+          setupRequired: st.setup_required,
+          authenticated: st.authenticated,
+          user: st.user,
+        });
       }
     } catch {
       setAuthState({ authLoading: false });

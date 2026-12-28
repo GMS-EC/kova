@@ -62,6 +62,7 @@ class SmbGenerateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
     path: str
     read_only: bool = False
+    guest_ok: bool = True
 
 
 def _serialize_share(row: dict) -> dict:
@@ -295,19 +296,22 @@ def smb_generate(payload: SmbGenerateRequest, user: dict = Depends(require_write
             (clean_name, str(target), 1 if payload.read_only else 0, user.get("id"), utc_now_iso()),
         )
 
+    host_path = target_str[5:] if target_str.startswith("/host/") else ("/" if target_str == "/host" else target_str)
     local_ips = get_local_ips()
     ip = local_ips[0]["ip"] if local_ips else "IP_DEL_SERVIDOR"
     ro_str = "yes" if payload.read_only else "no"
     writable_str = "no" if payload.read_only else "yes"
+    guest_str = "yes" if payload.guest_ok else "no"
 
+    auth_lines = "   guest ok = yes\n" if payload.guest_ok else "   guest ok = no\n   valid users = @sambashare\n"
     smb_conf = (
         f"[{clean_name}]\n"
         f"   comment = Recurso compartido {clean_name}\n"
-        f"   path = {target}\n"
+        f"   path = {host_path}\n"
         f"   browseable = yes\n"
         f"   read only = {ro_str}\n"
         f"   writable = {writable_str}\n"
-        f"   guest ok = yes\n"
+        f"{auth_lines}"
         f"   create mask = 0664\n"
         f"   directory mask = 0775\n"
     )
@@ -316,10 +320,40 @@ def smb_generate(payload: SmbGenerateRequest, user: dict = Depends(require_write
         f"sudo testparm -s && sudo systemctl restart smbd"
     )
 
+    auto_applied = False
+    smb_conf_path: str | None = None
+    reloaded = False
+    for candidate in (Path("/etc/samba/smb.conf"), Path("/host/etc/samba/smb.conf")):
+        try:
+            if candidate.is_file():
+                existing = candidate.read_text(encoding="utf-8", errors="ignore")
+                section_header = f"[{clean_name}]"
+                if section_header not in existing:
+                    with candidate.open("a", encoding="utf-8") as fh:
+                        fh.write(f"\n\n{smb_conf}")
+                auto_applied = True
+                smb_conf_path = str(candidate)
+                break
+        except OSError:
+            continue
+
+    if auto_applied and shutil.which("smbcontrol"):
+        import subprocess
+        try:
+            subprocess.run(["smbcontrol", "all", "reload-config"], capture_output=True, timeout=5, check=True)
+            reloaded = True
+        except Exception:
+            reloaded = False
+
     return {
         "name": clean_name,
         "path": str(target),
+        "host_path": host_path,
         "read_only": payload.read_only,
+        "guest_ok": payload.guest_ok,
+        "auto_applied": auto_applied,
+        "smb_conf_path": smb_conf_path,
+        "reloaded": reloaded,
         "smb_conf": smb_conf,
         "setup_command": setup_cmd,
         "windows_url": f"\\\\{ip}\\{clean_name}",

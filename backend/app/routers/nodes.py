@@ -188,6 +188,18 @@ def create_node(
     }
 
 
+@router.get("/api/nodes/{node_id}/compose")
+def get_node_compose(node_id: int, _admin: dict = Depends(require_admin)) -> dict:
+    node = get_active_node(node_id)
+    if node is None:
+        raise HTTPException(status_code=404, detail="Servidor no encontrado")
+    return {
+        "name": node["name"],
+        "url": node["url"],
+        "docker_compose": _build_agent_compose(node["token"]),
+    }
+
+
 @router.delete("/api/nodes/{node_id}")
 def delete_node(
     node_id: int,
