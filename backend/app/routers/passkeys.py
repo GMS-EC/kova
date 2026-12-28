@@ -16,7 +16,10 @@ from ..security import (
     check_login_rate_limit,
     clear_login_failures,
     create_access_token,
+    create_elevation_token,
+    create_user_session,
     record_login_failure,
+    require_admin,
     require_auth,
 )
 
@@ -43,7 +46,13 @@ def _prune_challenges() -> None:
         _CHALLENGES.pop(k, None)
 
 
-def _store_challenge(challenge: bytes, user_id: int | None, rp_id: str, origin: str) -> str:
+def _store_challenge(
+    challenge: bytes,
+    user_id: int | None,
+    rp_id: str,
+    origin: str,
+    purpose: str = "auth",
+) -> str:
     cid = secrets.token_urlsafe(24)
     with _CHALLENGE_LOCK:
         _prune_challenges()
@@ -52,6 +61,7 @@ def _store_challenge(challenge: bytes, user_id: int | None, rp_id: str, origin: 
             "user_id": user_id,
             "rp_id": rp_id,
             "origin": origin,
+            "purpose": purpose,
             "expires_at": time.monotonic() + _CHALLENGE_TTL_SECONDS,
         }
     return cid
@@ -114,6 +124,19 @@ def _set_session_cookie(response: Response, token: str) -> None:
         key=settings.cookie_name,
         value=token,
         max_age=settings.session_hours * 3600,
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+        path="/",
+    )
+
+
+def _set_elevation_cookie(response: Response, token: str) -> None:
+    settings = get_settings()
+    response.set_cookie(
+        key=settings.elevation_cookie_name,
+        value=token,
+        max_age=settings.elevation_ttl_minutes * 60,
         httponly=True,
         samesite="lax",
         secure=settings.cookie_secure,
@@ -427,10 +450,12 @@ def login_verify(payload: PasskeyLoginVerifyRequest, request: Request, response:
             (int(verified.new_sign_count), utc_now_iso(), int(pk_row["id"])),
         )
 
+    sid = create_user_session(int(pk_row["user_id"]), request)
     token = create_access_token(
         pk_row["username"],
         int(pk_row["user_id"]),
         int(pk_row["token_version"] or 0),
+        session_id=sid,
     )
     _set_session_cookie(response, token)
     log_audit(
@@ -447,4 +472,120 @@ def login_verify(payload: PasskeyLoginVerifyRequest, request: Request, response:
             "username": pk_row["username"],
             "role": pk_row["role"] or "admin",
         },
+    }
+
+
+@router.post("/elevate/options")
+def elevate_options(request: Request, admin: dict = Depends(require_admin)) -> dict:
+    (
+        webauthn,
+        options_to_json,
+        _sel,
+        PublicKeyCredentialDescriptor,
+        _res,
+        UserVerificationRequirement,
+    ) = _import_webauthn()
+    rp_id, origin = _resolve_rp_and_origin(request)
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT credential_id FROM passkeys WHERE user_id = ?",
+            (int(admin["id"]),),
+        ).fetchall()
+    if not rows:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No tienes Passkeys registrados",
+        )
+    allow_credentials = [
+        PublicKeyCredentialDescriptor(id=_b64u_decode(r["credential_id"]))
+        for r in rows
+    ]
+    opts = webauthn.generate_authentication_options(
+        rp_id=rp_id,
+        allow_credentials=allow_credentials,
+        user_verification=UserVerificationRequirement.REQUIRED,
+    )
+    challenge_id = _store_challenge(opts.challenge, int(admin["id"]), rp_id, origin, purpose="elevate")
+    return {
+        "challenge_id": challenge_id,
+        "options": json.loads(options_to_json(opts)),
+    }
+
+
+@router.post("/elevate/verify")
+def elevate_verify(
+    payload: PasskeyLoginVerifyRequest,
+    request: Request,
+    response: Response,
+    admin: dict = Depends(require_admin),
+) -> dict:
+    client_ip = request.client.host if request.client else "unknown"
+    check_login_rate_limit(f"elevate_pk:{client_ip}")
+
+    webauthn, *_ = _import_webauthn()
+    stored = _pop_challenge(payload.challenge_id)
+    if stored.get("purpose") != "elevate" or stored.get("user_id") != int(admin["id"]):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="El reto de elevación no es válido",
+        )
+
+    raw_id = payload.credential.get("id") or payload.credential.get("rawId") or ""
+    if not raw_id:
+        record_login_failure(f"elevate_pk:{client_ip}")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Credencial de Passkey incompleta")
+
+    with get_db() as conn:
+        pk_row = conn.execute(
+            """
+            SELECT p.id, p.user_id, p.credential_id, p.public_key, p.sign_count, u.token_version
+            FROM passkeys p
+            JOIN users u ON u.id = p.user_id
+            WHERE p.credential_id = ? AND p.user_id = ?
+            """,
+            (str(raw_id), int(admin["id"])),
+        ).fetchone()
+    if pk_row is None:
+        record_login_failure(f"elevate_pk:{client_ip}")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Passkey no reconocido")
+
+    try:
+        verified = webauthn.verify_authentication_response(
+            credential=payload.credential,
+            expected_challenge=stored["challenge"],
+            expected_origin=stored["origin"],
+            expected_rp_id=stored["rp_id"],
+            credential_public_key=_b64u_decode(pk_row["public_key"]),
+            credential_current_sign_count=int(pk_row["sign_count"]),
+            require_user_verification=True,
+        )
+    except Exception as exc:
+        record_login_failure(f"elevate_pk:{client_ip}")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Firma de Passkey inválida: {exc}",
+        ) from exc
+
+    clear_login_failures(f"elevate_pk:{client_ip}")
+    with get_db() as conn:
+        conn.execute(
+            "UPDATE passkeys SET sign_count = ?, last_used_at = ? WHERE id = ?",
+            (int(verified.new_sign_count), utc_now_iso(), int(pk_row["id"])),
+        )
+
+    settings = get_settings()
+    token, exp_ts = create_elevation_token(int(admin["id"]), int(pk_row["token_version"] or 0))
+    _set_elevation_cookie(response, token)
+    log_audit(
+        "elevate_passkey",
+        user_id=int(admin["id"]),
+        username=admin.get("username"),
+        ip=client_ip,
+        details=f"passkey_id={pk_row['id']} ({settings.elevation_ttl_minutes} min)",
+    )
+    return {
+        "ok": True,
+        "elevated": True,
+        "elevated_until": exp_ts,
+        "ttl_minutes": settings.elevation_ttl_minutes,
     }

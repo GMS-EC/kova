@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kova-shell-v2';
+const CACHE_NAME = 'kova-shell-v3';
 const SHELL_URLS = ['/', '/manifest.webmanifest', '/favicon.svg', '/pwa-192.png', '/pwa-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -29,6 +29,27 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Network-first para HTML/navegación para no servir versiones antiguas tras actualizar Docker
+  if (
+    event.request.mode === 'navigate' ||
+    url.pathname === '/' ||
+    url.pathname === '/index.html'
+  ) {
+    event.respondWith(
+      fetch(event.request)
+        .then((res) => {
+          if (res.ok && res.type === 'basic') {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(event.request, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(event.request).then((c) => c || caches.match('/')))
+    );
+    return;
+  }
+
+  // Cache-first con revalidación en segundo plano para assets estáticos
   event.respondWith(
     caches.match(event.request).then((cached) => {
       const network = fetch(event.request)

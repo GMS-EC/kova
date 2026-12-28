@@ -44,7 +44,9 @@ from ..config import get_settings
 from ..database import log_audit
 from ..security import (
     get_allowed_roots,
+    require_admin,
     require_auth,
+    require_elevation_if_needed,
     require_write,
     resolve_safe_path,
     validate_archive_member_path,
@@ -353,7 +355,7 @@ def stat_path(
 
 
 @router.post("/mkdir")
-def make_dir(payload: MkdirRequest, user: dict = Depends(require_write)) -> dict:
+def make_dir(payload: MkdirRequest, request: Request, user: dict = Depends(require_write)) -> dict:
     allowed_roots = get_allowed_roots(user)
     parent = resolve_safe_path(payload.parent_path, allowed_roots)
     name = validate_entry_name(payload.name)
@@ -361,6 +363,7 @@ def make_dir(payload: MkdirRequest, user: dict = Depends(require_write)) -> dict
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Carpeta padre no encontrada")
 
     target = resolve_safe_path(str(parent / name), allowed_roots)
+    require_elevation_if_needed(request, user, paths=[target])
     if target.exists():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Ya existe un elemento con ese nombre")
     try:
@@ -371,7 +374,7 @@ def make_dir(payload: MkdirRequest, user: dict = Depends(require_write)) -> dict
 
 
 @router.post("/touch")
-def touch_file(payload: TouchRequest, user: dict = Depends(require_write)) -> dict:
+def touch_file(payload: TouchRequest, request: Request, user: dict = Depends(require_write)) -> dict:
     allowed_roots = get_allowed_roots(user)
     parent = resolve_safe_path(payload.parent_path, allowed_roots)
     name = validate_entry_name(payload.name)
@@ -379,6 +382,7 @@ def touch_file(payload: TouchRequest, user: dict = Depends(require_write)) -> di
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Carpeta padre no encontrada")
 
     target = resolve_safe_path(str(parent / name), allowed_roots)
+    require_elevation_if_needed(request, user, paths=[target])
     if target.exists():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Ya existe un elemento con ese nombre")
     try:
@@ -397,6 +401,7 @@ def rename_entry(payload: RenameRequest, request: Request, user: dict = Depends(
 
     new_name = validate_entry_name(payload.new_name)
     dest = resolve_safe_path(str(source.parent / new_name), allowed_roots)
+    require_elevation_if_needed(request, user, paths=[source, dest])
     if dest == source:
         return {"item": _serialize_item(source)}
     if dest.exists():
@@ -547,7 +552,7 @@ def _should_run_bg(sources: list[Path]) -> tuple[bool, int]:
 
 
 @router.post("/copy")
-async def copy_entries(payload: CopyMoveRequest, user: dict = Depends(require_write)) -> dict:
+async def copy_entries(payload: CopyMoveRequest, request: Request, user: dict = Depends(require_write)) -> dict:
     allowed_roots = await asyncio.to_thread(get_allowed_roots, user)
     dest = resolve_safe_path(payload.destination, allowed_roots)
     if not dest.exists() or not dest.is_dir():
@@ -556,6 +561,7 @@ async def copy_entries(payload: CopyMoveRequest, user: dict = Depends(require_wr
     for s in sources:
         if not s.exists():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No encontrado: {s.name}")
+    require_elevation_if_needed(request, user, paths=[dest])
 
     run_bg, total_bytes = await asyncio.to_thread(_should_run_bg, sources)
     if run_bg:
@@ -598,6 +604,7 @@ async def move_entries(payload: CopyMoveRequest, request: Request, user: dict = 
     for s in sources:
         if not s.exists():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No encontrado: {s.name}")
+    require_elevation_if_needed(request, user, paths=[*sources, dest])
 
     try:
         results = await asyncio.to_thread(
@@ -634,8 +641,10 @@ def delete_entries(payload: DeleteRequest, request: Request, user: dict = Depend
     deleted: list[str] = []
     trashed_items: list[dict] = []
 
-    for raw in payload.paths:
-        target = resolve_safe_path(raw, allowed_roots)
+    resolved_targets = [resolve_safe_path(raw, allowed_roots) for raw in payload.paths]
+    require_elevation_if_needed(request, user, paths=resolved_targets)
+
+    for target in resolved_targets:
         if (
             target == root_resolved
             or target == data_resolved
@@ -1010,9 +1019,10 @@ def read_content(
 
 
 @router.put("/content")
-def save_content(payload: SaveContentRequest, user: dict = Depends(require_write)) -> dict:
+def save_content(payload: SaveContentRequest, request: Request, user: dict = Depends(require_write)) -> dict:
     allowed_roots = get_allowed_roots(user)
     target = resolve_safe_path(payload.path, allowed_roots)
+    require_elevation_if_needed(request, user, paths=[target])
     if not target.parent.exists():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Carpeta padre no encontrada")
 
@@ -1226,6 +1236,7 @@ def chmod_entry(payload: ChmodRequest, request: Request, user: dict = Depends(re
     target = resolve_safe_path(payload.path, allowed_roots)
     if not target.exists():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Elemento no encontrado")
+    require_elevation_if_needed(request, user, paths=[target])
     try:
         mode_int = int(payload.mode_octal.strip(), 8)
     except ValueError as exc:
@@ -2184,11 +2195,12 @@ def _resolve_gid(group: str | None) -> int:
 
 
 @router.post("/chown")
-def chown_entry(payload: ChownRequest, request: Request, user: dict = Depends(require_write)) -> dict:
+def chown_entry(payload: ChownRequest, request: Request, user: dict = Depends(require_admin)) -> dict:
     allowed_roots = get_allowed_roots(user)
     target = resolve_safe_path(payload.path, allowed_roots)
     if not target.exists() and not target.is_symlink():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Elemento no encontrado")
+    require_elevation_if_needed(request, user, paths=[target], force=True)
 
     if not payload.owner and not payload.group:
         raise HTTPException(

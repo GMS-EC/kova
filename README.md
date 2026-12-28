@@ -72,11 +72,14 @@ services:
       - WEBDAV_ENABLED=false
       - UPLOAD_TMP_TTL_HOURS=24
     volumes:
-      - ./data:/app/data
+      - kova_data:/app/data
       # Acceso completo al host Linux y sus discos montados:
       - /:/host
       # Alternativa restringida (ajusta ROOT_DIR=/data):
       # - ./srv_data:/data
+
+volumes:
+  kova_data:
 ```
 
 Arranca el contenedor con:
@@ -104,7 +107,7 @@ En [docker-compose.yml](./docker-compose.yml) puedes elegir entre exponer el sis
 
 ```yaml
 volumes:
-  - ./data:/app/data
+  - kova_data:/app/data
   # Acceso completo al host y sus discos montados:
   - /:/host
   # Opcional en Linux nativo con `/` compartido para detectar montajes en caliente:
@@ -151,8 +154,11 @@ Puedes conectar varios servidores Linux a una única instancia principal de Kova
          - ROOT_DIR=/host
          - DATA_DIR=/app/data
        volumes:
-         - ./data:/app/data
+         - kova_agent_data:/app/data
          - /:/host
+
+   volumes:
+     kova_agent_data:
    ```
 3. Usa el selector de servidor en la barra lateral para cambiar entre tu servidor local y los nodos remotos en un clic.
 
@@ -264,11 +270,14 @@ services:
       - WEBDAV_ENABLED=false
       - UPLOAD_TMP_TTL_HOURS=24
     volumes:
-      - ./data:/app/data
+      - kova_data:/app/data
       # Full access to the Linux host and its mounted drives:
       - /:/host
       # Restricted alternative (set ROOT_DIR=/data):
       # - ./srv_data:/data
+
+volumes:
+  kova_data:
 ```
 
 Start the container with:
@@ -296,7 +305,7 @@ In [docker-compose.yml](./docker-compose.yml) you can choose between exposing th
 
 ```yaml
 volumes:
-  - ./data:/app/data
+  - kova_data:/app/data
   # Full access to the host and its mounted drives:
   - /:/host
   # Optional on native Linux with shared `/` to detect hot-plugged mounts:
@@ -343,8 +352,11 @@ You can connect multiple Linux servers to a single main Kova instance using the 
          - ROOT_DIR=/host
          - DATA_DIR=/app/data
        volumes:
-         - ./data:/app/data
+         - kova_agent_data:/app/data
          - /:/host
+
+   volumes:
+     kova_agent_data:
    ```
 3. Use the server switcher in the sidebar to jump between your local server and remote nodes in one click.
 

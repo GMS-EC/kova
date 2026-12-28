@@ -97,6 +97,10 @@ interface AppState {
   setupRequired: boolean;
   authenticated: boolean;
   user: AuthUser | null;
+  elevationRequired: boolean;
+  elevated: boolean;
+  elevatedUntil: number | null;
+  elevationTtlMinutes: number;
 
   activeView: ActiveView;
   mobileSidebarOpen: boolean;
@@ -129,7 +133,22 @@ interface AppState {
   transfersMinimized: boolean;
   toasts: ToastMessage[];
 
-  setAuthState: (s: Partial<Pick<AppState, 'authLoading' | 'authEnabled' | 'setupRequired' | 'authenticated' | 'user'>>) => void;
+  setAuthState: (
+    s: Partial<
+      Pick<
+        AppState,
+        | 'authLoading'
+        | 'authEnabled'
+        | 'setupRequired'
+        | 'authenticated'
+        | 'user'
+        | 'elevationRequired'
+        | 'elevated'
+        | 'elevatedUntil'
+        | 'elevationTtlMinutes'
+      >
+    >
+  ) => void;
   setActiveView: (v: ActiveView) => void;
   setMobileSidebarOpen: (open: boolean) => void;
   loadBootstrap: () => Promise<void>;
@@ -157,7 +176,7 @@ interface AppState {
   removeTransfer: (id: string) => void;
   setTransfersMinimized: (min: boolean) => void;
 
-  addToast: (text: string, kind?: ToastMessage['kind']) => void;
+  addToast: (text: string, kind?: ToastMessage['kind'], action?: ToastMessage['action']) => void;
   dismissToast: (id: string) => void;
 }
 
@@ -167,6 +186,10 @@ export const useStore = create<AppState>((set, get) => ({
   setupRequired: false,
   authenticated: false,
   user: null,
+  elevationRequired: false,
+  elevated: false,
+  elevatedUntil: null,
+  elevationTtlMinutes: 15,
 
   activeView: 'explorer',
   mobileSidebarOpen: false,
@@ -459,14 +482,14 @@ export const useStore = create<AppState>((set, get) => ({
     set((state) => ({ transfers: state.transfers.filter((x) => x.id !== id) })),
   setTransfersMinimized: (min) => set({ transfersMinimized: min }),
 
-  addToast: (text, kind = 'info') => {
+  addToast: (text, kind = 'info', action) => {
     const id = generateUUID();
     const lang = get().language;
     const localized = translateDynamic(text, lang);
-    set((state) => ({ toasts: [...state.toasts, { id, kind, text: localized }] }));
-    window.setTimeout(() => {
+    set((state) => ({ toasts: [...state.toasts, { id, kind, text: localized, action }] }));
+    globalThis.setTimeout(() => {
       get().dismissToast(id);
-    }, 3800);
+    }, action ? 7000 : 3800);
   },
   dismissToast: (id) =>
     set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),

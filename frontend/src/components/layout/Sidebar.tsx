@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   Check,
   ChevronDown,
   Database,
@@ -75,7 +76,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const [dragOverPath, setDragOverPath] = useState<string | null>(null);
   const [serverMenuOpen, setServerMenuOpen] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<{ prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> } | null>(null);
   const serverMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as unknown as { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> });
+    };
+    const onInstalled = () => setInstallPrompt(null);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
 
   useEffect(() => {
     if (!serverMenuOpen) return;
@@ -382,6 +398,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="mt-auto px-3 pb-3 pt-2 border-t border-[var(--border-subtle)] space-y-0.5">
         <button
           type="button"
+          onClick={() => setActiveView('monitor')}
+          className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13.5px] transition-colors ${
+            activeView === 'monitor'
+              ? 'bg-[var(--bg-active)] text-[var(--text-active)] font-semibold'
+              : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)] font-medium'
+          }`}
+        >
+          <Activity className="w-4 h-4 shrink-0" strokeWidth={1.8} />
+          <span className="truncate">{t('Monitor')}</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveView('trash')}
           className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13.5px] transition-colors ${
             activeView === 'trash'
@@ -417,6 +446,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         )}
 
+        {installPrompt && (
+          <button
+            type="button"
+            onClick={() => {
+              void installPrompt.prompt().then(() => setInstallPrompt(null));
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[12.5px] text-[var(--accent)] hover:bg-[var(--bg-active)] transition-colors"
+          >
+            <Download className="w-[15px] h-[15px] shrink-0" strokeWidth={1.8} />
+            <span className="truncate">{t('Instalar app')}</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onOpenSettings}

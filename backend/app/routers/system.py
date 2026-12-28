@@ -69,6 +69,75 @@ def _is_restricted_user(user: dict) -> list[Path] | None:
     return [Path(p).resolve(strict=False) for p in raw_paths]
 
 
+@router.get("/system/metrics")
+def system_metrics(_user: dict = Depends(require_auth)) -> dict:
+    cpu_percent = psutil.cpu_percent(interval=None)
+    cpu_per_core = psutil.cpu_percent(interval=None, percpu=True)
+    mem = psutil.virtual_memory()
+    swap = psutil.swap_memory()
+    net = psutil.net_io_counters()
+    disk_io = None
+    try:
+        dio = psutil.disk_io_counters()
+        if dio is not None:
+            disk_io = {
+                "read_bytes": int(dio.read_bytes),
+                "write_bytes": int(dio.write_bytes),
+            }
+    except Exception:
+        disk_io = None
+
+    try:
+        load_avg = [round(v, 2) for v in psutil.getloadavg()]
+    except (AttributeError, OSError):
+        load_avg = [0.0, 0.0, 0.0]
+
+    temps: list[dict] = []
+    if hasattr(psutil, "sensors_temperatures"):
+        try:
+            raw_temps = psutil.sensors_temperatures() or {}
+            for chip, entries in raw_temps.items():
+                for entry in entries:
+                    if entry.current is not None:
+                        temps.append(
+                            {
+                                "label": entry.label or chip,
+                                "current": round(float(entry.current), 1),
+                                "high": round(float(entry.high), 1) if entry.high else None,
+                            }
+                        )
+        except Exception:
+            temps = []
+
+    uptime_seconds = max(0, int(time.time() - psutil.boot_time()))
+    return {
+        "timestamp": time.time(),
+        "hostname": socket.gethostname(),
+        "uptime_seconds": uptime_seconds,
+        "cpu_percent": round(float(cpu_percent), 1),
+        "cpu_count": psutil.cpu_count(logical=True) or 1,
+        "cpu_per_core": [round(float(v), 1) for v in cpu_per_core],
+        "load_avg": load_avg,
+        "memory": {
+            "total": int(mem.total),
+            "used": int(mem.used),
+            "available": int(mem.available),
+            "percent": round(float(mem.percent), 1),
+        },
+        "swap": {
+            "total": int(swap.total),
+            "used": int(swap.used),
+            "percent": round(float(swap.percent), 1),
+        },
+        "network": {
+            "bytes_sent": int(net.bytes_sent) if net else 0,
+            "bytes_recv": int(net.bytes_recv) if net else 0,
+        },
+        "disk_io": disk_io,
+        "temperatures": temps[:8],
+    }
+
+
 @router.get("/system/info")
 def system_info(user: dict = Depends(require_auth)) -> dict:
     settings = get_settings()

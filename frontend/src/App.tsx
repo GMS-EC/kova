@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Info, Upload, X } from 'lucide-react';
-import { api, setUnauthorizedHandler, wsUrlWithNode } from './api/client';
+import { api, setElevationHandler, setUnauthorizedHandler, wsUrlWithNode } from './api/client';
 import { ContextMenu, type ContextMenuState } from './components/explorer/ContextMenu';
 import { FileGrid } from './components/explorer/FileGrid';
 import { FileList } from './components/explorer/FileList';
@@ -12,6 +12,7 @@ import { AddLocationModal } from './components/modals/AddLocationModal';
 import { ConfirmModal } from './components/modals/ConfirmModal';
 import { CreateShareModal } from './components/modals/CreateShareModal';
 import { CreateSymlinkModal } from './components/modals/CreateSymlinkModal';
+import { ElevateModal } from './components/modals/ElevateModal';
 import { InputModal } from './components/modals/InputModal';
 import { MoveCopyTreeModal } from './components/modals/MoveCopyTreeModal';
 import { PropertiesChmodModal } from './components/modals/PropertiesChmodModal';
@@ -53,6 +54,9 @@ const DiskUsageView = lazy(() =>
 const DuplicatesView = lazy(() =>
   import('./components/views/DuplicatesView').then((m) => ({ default: m.DuplicatesView }))
 );
+const MonitorView = lazy(() =>
+  import('./components/views/MonitorView').then((m) => ({ default: m.MonitorView }))
+);
 const ArchiveBrowserModal = lazy(() =>
   import('./components/modals/ArchiveBrowserModal').then((m) => ({ default: m.ArchiveBrowserModal }))
 );
@@ -73,6 +77,9 @@ const CommandPaletteModal = lazy(() =>
 );
 const SplitPanePanel = lazy(() =>
   import('./components/explorer/SplitPanePanel').then((m) => ({ default: m.SplitPanePanel }))
+);
+const DiffViewerModal = lazy(() =>
+  import('./components/viewers/DiffViewerModal').then((m) => ({ default: m.DiffViewerModal }))
 );
 
 export function App() {
@@ -96,6 +103,7 @@ function MainApp() {
     authEnabled,
     setupRequired,
     authenticated,
+    elevated,
     activeView,
     currentPath,
     breadcrumbs,
@@ -134,6 +142,7 @@ function MainApp() {
   const [showCreateSymlink, setShowCreateSymlink] = useState(false);
   const [showRemoteDownload, setShowRemoteDownload] = useState(false);
   const [showBatchRename, setShowBatchRename] = useState(false);
+  const [diffItems, setDiffItems] = useState<[FileItem, FileItem] | null>(null);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [splitView, setSplitView] = useState(false);
   const [archiveItem, setArchiveItem] = useState<FileItem | null>(null);
@@ -178,12 +187,19 @@ function MainApp() {
     try {
       const st = await api.authStatus();
       const willBoot = !st.auth_enabled || st.authenticated;
+      const elevationFields = {
+        elevationRequired: Boolean(st.elevation_required),
+        elevated: Boolean(st.elevated),
+        elevatedUntil: st.elevated_until ?? null,
+        elevationTtlMinutes: st.elevation_ttl_minutes ?? 15,
+      };
       if (willBoot) {
         setAuthState({
           authEnabled: st.auth_enabled,
           setupRequired: st.setup_required,
           authenticated: st.authenticated,
           user: st.user,
+          ...elevationFields,
         });
         await loadBootstrap();
         setAuthState({ authLoading: false });
@@ -194,6 +210,7 @@ function MainApp() {
           setupRequired: st.setup_required,
           authenticated: st.authenticated,
           user: st.user,
+          ...elevationFields,
         });
       }
     } catch {
@@ -202,11 +219,39 @@ function MainApp() {
     }
   };
 
+  const [showElevateModal, setShowElevateModal] = useState(false);
+  const elevationResolverRef = useRef<((ok: boolean) => void) | null>(null);
+
+  const requestElevation = () =>
+    new Promise<boolean>((resolve) => {
+      if (elevationResolverRef.current) {
+        elevationResolverRef.current(false);
+      }
+      elevationResolverRef.current = resolve;
+      setShowElevateModal(true);
+    });
+
+  const handleToggleElevation = async () => {
+    if (elevated) {
+      try {
+        await api.revokeElevation();
+        setAuthState({ elevated: false, elevatedUntil: null });
+        addToast(t('Modo elevado desactivado'), 'info');
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : t('Error en la operación'), 'error');
+      }
+    } else {
+      await requestElevation();
+    }
+  };
+
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      setAuthState({ authenticated: false, user: null });
+      setAuthState({ authenticated: false, user: null, elevated: false, elevatedUntil: null });
     });
+    setElevationHandler(() => requestElevation());
     void checkAuth();
+    return () => setElevationHandler(null);
   }, []);
 
   useEffect(() => {
@@ -706,6 +751,7 @@ function MainApp() {
             initialPath={duplicatesPath || currentPath || systemInfo?.root_dir || ''}
           />
         )}
+        {activeView === 'monitor' && <MonitorView />}
         </Suspense>
         {activeView === 'explorer' && (
           <>
@@ -717,6 +763,7 @@ function MainApp() {
               onUploadFolder={() => folderInputRef.current?.click()}
               onRemoteDownload={() => setShowRemoteDownload(true)}
               onOpenCommandPalette={() => setShowCommandPalette(true)}
+              onToggleElevation={() => void handleToggleElevation()}
               onDropFilesToPath={(dest, paths) => void handleMoveTo(dest, paths)}
             />
 
@@ -725,6 +772,13 @@ function MainApp() {
               splitView={splitView}
               onToggleSplitView={() => setSplitView((prev) => !prev)}
               onBatchRename={() => setShowBatchRename(true)}
+              onCompare={
+                selectedFileItems.length === 2 &&
+                !selectedFileItems[0].is_dir &&
+                !selectedFileItems[1].is_dir
+                  ? () => setDiffItems([selectedFileItems[0], selectedFileItems[1]])
+                  : undefined
+              }
               onBatchDownload={() => void handleDownloadPaths(selectedPaths)}
               onBatchMove={() => setMoveCopyModal({ mode: 'move', paths: selectedPaths })}
               onBatchCopy={() => setMoveCopyModal({ mode: 'copy', paths: selectedPaths })}
@@ -955,11 +1009,32 @@ function MainApp() {
           submitLabel={t('Renombrar')}
           onClose={() => setInputModal(null)}
           onSubmit={(name) => {
+            const oldName = inputModal.item.name;
             void api
               .rename(inputModal.item.path, name)
-              .then(() => {
+              .then((res) => {
                 void refreshDir();
-                addToast(t('Elemento renombrado'), 'success');
+                const newPath = res.item?.path;
+                addToast(
+                  t('Elemento renombrado'),
+                  'success',
+                  newPath && oldName !== name
+                    ? {
+                        label: t('Deshacer'),
+                        onClick: () => {
+                          void api
+                            .rename(newPath, oldName)
+                            .then(() => {
+                              void refreshDir();
+                              addToast(t('Cambio deshecho'), 'info');
+                            })
+                            .catch((err) =>
+                              addToast(err instanceof Error ? err.message : t('Error al deshacer'), 'error')
+                            );
+                        },
+                      }
+                    : undefined
+                );
               })
               .catch((err) => addToast(err instanceof Error ? err.message : t('Error al renombrar'), 'error'));
           }}
@@ -1000,12 +1075,31 @@ function MainApp() {
           onConfirm={(permanent) => {
             void api
               .remove(confirmDelete, permanent)
-              .then(() => {
+              .then((res) => {
                 clearSelection();
                 void refreshDir();
+                const trashIds = !permanent
+                  ? (res.trash_items || []).map((it) => it.id).filter(Boolean)
+                  : [];
                 addToast(
                   permanent ? t('Elementos eliminados definitivamente') : t('Elementos movidos a la papelera'),
-                  'success'
+                  'success',
+                  trashIds.length > 0
+                    ? {
+                        label: t('Deshacer'),
+                        onClick: () => {
+                          void api
+                            .restoreTrash(trashIds)
+                            .then(() => {
+                              void refreshDir();
+                              addToast(t('Elementos restaurados'), 'info');
+                            })
+                            .catch((err) =>
+                              addToast(err instanceof Error ? err.message : t('Error al deshacer'), 'error')
+                            );
+                        },
+                      }
+                    : undefined
                 );
               })
               .catch((err) => addToast(err instanceof Error ? err.message : t('Error al eliminar'), 'error'));
@@ -1048,6 +1142,23 @@ function MainApp() {
       )}
 
       {shareItem && <CreateShareModal item={shareItem} onClose={() => setShareItem(null)} />}
+
+      {showElevateModal && (
+        <ElevateModal
+          onSuccess={() => {
+            setShowElevateModal(false);
+            const resolver = elevationResolverRef.current;
+            elevationResolverRef.current = null;
+            resolver?.(true);
+          }}
+          onCancel={() => {
+            setShowElevateModal(false);
+            const resolver = elevationResolverRef.current;
+            elevationResolverRef.current = null;
+            resolver?.(false);
+          }}
+        />
+      )}
 
       <Suspense fallback={null}>
         {editorItem && (
@@ -1105,6 +1216,13 @@ function MainApp() {
             onSuccess={() => void refreshDir()}
           />
         )}
+        {diffItems && (
+          <DiffViewerModal
+            left={diffItems[0]}
+            right={diffItems[1]}
+            onClose={() => setDiffItems(null)}
+          />
+        )}
         {showCommandPalette && (
           <CommandPaletteModal
             actions={paletteActions}
@@ -1125,6 +1243,19 @@ function MainApp() {
             {t.kind === 'error' && <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />}
             {t.kind === 'info' && <Info className="w-4 h-4 text-[var(--primary)] shrink-0" />}
             <span className="flex-1">{t.text}</span>
+            {t.action && (
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = t.action?.onClick;
+                  dismissToast(t.id);
+                  fn?.();
+                }}
+                className="shrink-0 px-2 py-0.5 rounded-lg bg-[var(--bg-active)] text-[var(--accent)] text-[12px] font-semibold hover:opacity-90 cursor-pointer"
+              >
+                {t.action.label}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => dismissToast(t.id)}

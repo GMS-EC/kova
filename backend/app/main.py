@@ -14,7 +14,7 @@ from .config import get_app_version, get_settings
 from .database import init_db
 from .routers import auth, backups, fs, logs_ws, media, nodes, passkeys, search_index, shares, ssh_ws, system, trash, uploads, users, watch_ws, webdav
 from .routers.backups import run_due_backups_and_alerts
-from .routers.nodes import parse_node_id, proxy_http_to_node
+from .routers.nodes import close_proxy_client, parse_node_id, proxy_http_to_node
 from .routers.trash import purge_expired_trash
 from .routers.uploads import cleanup_stale_uploads
 from .security import get_current_user_optional
@@ -80,6 +80,7 @@ async def lifespan(_app: FastAPI):
         cleanup_task.cancel()
         with suppress(asyncio.CancelledError):
             await cleanup_task
+        await close_proxy_client()
 
 
 app = FastAPI(title="Kova", version=get_app_version(), lifespan=lifespan)

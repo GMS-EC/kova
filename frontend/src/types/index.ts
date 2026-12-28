@@ -25,6 +25,16 @@ export interface PasskeyRecord {
   last_used_at: string | null;
 }
 
+export interface SessionRecord {
+  id: string;
+  user_agent: string;
+  ip: string;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  is_current: boolean;
+}
+
 export interface AuditLogRecord {
   id: number;
   timestamp: string;
@@ -99,6 +109,10 @@ export interface AuthStatus {
   setup_required: boolean;
   authenticated: boolean;
   user: AuthUser | null;
+  elevation_required?: boolean;
+  elevated?: boolean;
+  elevated_until?: number | null;
+  elevation_ttl_minutes?: number;
 }
 
 export interface Bookmark {
@@ -282,10 +296,16 @@ export interface TransferItem {
   cancelFn?: () => void;
 }
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface ToastMessage {
   id: string;
   kind: 'info' | 'success' | 'error';
   text: string;
+  action?: ToastAction;
 }
 
 export interface ShareRecord {
@@ -358,7 +378,22 @@ export interface NodeTestResult {
   error?: string;
 }
 
-export type ActiveView = 'explorer' | 'trash' | 'shares' | 'disk-usage' | 'duplicates';
+export interface SystemMetrics {
+  timestamp: number;
+  hostname: string;
+  uptime_seconds: number;
+  cpu_percent: number;
+  cpu_count: number;
+  cpu_per_core: number[];
+  load_avg: number[];
+  memory: { total: number; used: number; available: number; percent: number };
+  swap: { total: number; used: number; percent: number };
+  network: { bytes_sent: number; bytes_recv: number };
+  disk_io: { read_bytes: number; write_bytes: number } | null;
+  temperatures: { label: string; current: number; high: number | null }[];
+}
+
+export type ActiveView = 'explorer' | 'trash' | 'shares' | 'disk-usage' | 'duplicates' | 'monitor';
 export type ViewMode = 'grid' | 'list';
 export type SortField = 'name' | 'date' | 'size' | 'type';
 export type SortOrder = 'asc' | 'desc';

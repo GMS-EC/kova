@@ -16,12 +16,14 @@ import type {
   OfficePreviewResponse,
   PasskeyRecord,
   SearchFilters,
+  SessionRecord,
   ShareRecord,
   SmbShareRecord,
   SortField,
   SortOrder,
   SshProfile,
   SystemInfo,
+  SystemMetrics,
   TaskRecord,
   TrashItem,
   UpdateCheckResult,
@@ -37,10 +39,15 @@ export class ApiError extends Error {
 }
 
 let unauthorizedHandler: (() => void) | null = null;
+let elevationHandler: (() => Promise<boolean>) | null = null;
 let activeNodeId: number | null = null;
 
 export function setUnauthorizedHandler(fn: () => void) {
   unauthorizedHandler = fn;
+}
+
+export function setElevationHandler(fn: (() => Promise<boolean>) | null) {
+  elevationHandler = fn;
 }
 
 export function setApiNodeId(id: number | null) {
@@ -63,7 +70,7 @@ export function wsUrlWithNode(pathWithQuery: string): string {
   return appendNodeParam(base);
 }
 
-async function request<T>(url: string, options?: RequestInit): Promise<T> {
+async function request<T>(url: string, options?: RequestInit, _retriedElevation = false): Promise<T> {
   const res = await fetch(url, {
     credentials: 'include',
     ...options,
@@ -74,7 +81,19 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
     },
   });
 
-  if (res.status === 401 && !url.includes('/api/auth/login') && !url.startsWith('/api/public/')) {
+  if (
+    res.status === 428 &&
+    !_retriedElevation &&
+    elevationHandler &&
+    !url.includes('/api/auth/elevate')
+  ) {
+    const ok = await elevationHandler();
+    if (ok) {
+      return request<T>(url, options, true);
+    }
+  }
+
+  if (res.status === 401 && !url.includes('/api/auth/login') && !url.includes('/api/auth/elevate') && !url.startsWith('/api/public/')) {
     if (unauthorizedHandler) unauthorizedHandler();
   }
 
@@ -113,6 +132,27 @@ export const api = {
   disable2FA: () =>
     request<{ ok: boolean }>('/api/auth/2fa/disable', { method: 'POST' }),
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  elevate: (password: string, totp_code?: string) =>
+    request<{ ok: boolean; elevated: boolean; elevated_until: number | null; ttl_minutes: number }>(
+      '/api/auth/elevate',
+      {
+        method: 'POST',
+        body: JSON.stringify({ password, ...(totp_code ? { totp_code } : {}) }),
+      }
+    ),
+  revokeElevation: () =>
+    request<{ ok: boolean; elevated: boolean; elevated_until: null }>('/api/auth/elevate/revoke', {
+      method: 'POST',
+    }),
+  listSessions: () => request<{ sessions: SessionRecord[] }>('/api/auth/sessions'),
+  revokeSession: (sessionId: string) =>
+    request<{ ok: boolean }>(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    }),
+  revokeOtherSessions: () =>
+    request<{ ok: boolean; revoked: number }>('/api/auth/sessions/revoke-others', {
+      method: 'POST',
+    }),
   changePassword: (current_password: string, new_password: string) =>
     request<{ ok: boolean; message: string }>('/api/auth/change-password', {
       method: 'POST',
@@ -120,6 +160,7 @@ export const api = {
     }),
 
   systemInfo: () => request<SystemInfo>('/api/system/info'),
+  systemMetrics: () => request<SystemMetrics>('/api/system/metrics'),
   checkUpdate: (force = false) =>
     request<UpdateCheckResult>(`/api/system/check-update${force ? '?force=true' : ''}`),
   drives: () => request<{ drives: DriveInfo[] }>('/api/system/drives'),
@@ -165,6 +206,27 @@ export const api = {
       items: FileItem[];
       total: number;
     }>(`/api/fs/list?${params.toString()}`, { signal });
+  },
+  listDirForNode: (
+    nodeId: number | null,
+    path: string | null,
+    showHidden: boolean,
+    sort: SortField,
+    order: SortOrder
+  ) => {
+    const params = new URLSearchParams();
+    if (path) params.set('path', path);
+    params.set('show_hidden', String(showHidden));
+    params.set('sort', sort);
+    params.set('order', order);
+    const headers: Record<string, string> = nodeId !== null ? { 'X-Kova-Node': String(nodeId) } : {};
+    return request<{
+      current_path: string;
+      root_id: string;
+      breadcrumbs: Breadcrumb[];
+      items: FileItem[];
+      total: number;
+    }>(`/api/fs/list?${params.toString()}`, { headers });
   },
   stat: (path: string, calcSize = false) =>
     request<{ item: FileItem }>(
@@ -709,6 +771,16 @@ export const api = {
       '/api/auth/passkeys/login/verify',
       { method: 'POST', body: JSON.stringify({ challenge_id, credential }) }
     ),
+  elevatePasskeyOptions: () =>
+    request<{ challenge_id: string; options: Record<string, unknown> }>(
+      '/api/auth/passkeys/elevate/options',
+      { method: 'POST' }
+    ),
+  elevatePasskeyVerify: (challenge_id: string, credential: Record<string, unknown>) =>
+    request<{ ok: boolean; elevated: boolean; elevated_until: number | null; ttl_minutes: number }>(
+      '/api/auth/passkeys/elevate/verify',
+      { method: 'POST', body: JSON.stringify({ challenge_id, credential }) }
+    ),
 
   adminResetUser2FA: (userId: number) =>
     request<{ ok: boolean }>(`/api/users/${userId}/reset-2fa`, { method: 'POST' }),
@@ -739,4 +811,15 @@ export const api = {
       docker_compose: string;
       env_file: string;
     }>(`/api/nodes/${id}/compose`),
+  transferBetweenNodes: (payload: {
+    source_node_id: number | null;
+    source_paths: string[];
+    dest_node_id: number | null;
+    dest_dir: string;
+    mode: 'copy' | 'move';
+  }) =>
+    request<{ ok: boolean; task_id: string }>('/api/nodes/transfer', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

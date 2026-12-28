@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import CodeMirror from '@uiw/react-codemirror';
 import type { Extension } from '@codemirror/state';
-import { AlertTriangle, Save, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Code2, Columns2, Eye, Save, Sparkles, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { useI18n } from '../../i18n';
 import { useStore } from '../../store/useStore';
 import type { FileItem } from '../../types';
+import { isMarkdownFile, renderMarkdownToSafeHtml, validateStructuredText } from '../../utils/editorHelpers';
 import { formatBytes, getExtension } from '../../utils/format';
 import { ConfirmModal } from '../modals/ConfirmModal';
 
@@ -75,9 +76,29 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({ item, onClose,
   const [tooLarge, setTooLarge] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [mdMode, setMdMode] = useState<'code' | 'split' | 'preview'>('code');
   const { darkMode, addToast } = useStore();
 
   const dirty = content !== original;
+  const isMd = isMarkdownFile(item.name);
+  const isJson = getExtension(item.name) === 'json';
+  const validation = useMemo(
+    () => (loading ? null : validateStructuredText(item.name, content)),
+    [item.name, content, loading]
+  );
+  const markdownHtml = useMemo(
+    () => (isMd && mdMode !== 'code' ? renderMarkdownToSafeHtml(content) : ''),
+    [isMd, mdMode, content]
+  );
+
+  const handleFormatJson = () => {
+    if (!isJson || readOnly) return;
+    try {
+      setContent(JSON.stringify(JSON.parse(content), null, 2));
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t('JSON inválido'), 'error');
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -169,7 +190,67 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({ item, onClose,
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {validation && (
+              <span
+                title={validation.error || undefined}
+                className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-medium ${
+                  validation.valid
+                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                    : 'bg-red-500/15 text-red-600 dark:text-red-400'
+                }`}
+              >
+                {validation.valid ? (
+                  <>
+                    <CheckCircle2 className="w-3 h-3" />
+                    {validation.kind.toUpperCase()} OK
+                  </>
+                ) : (
+                  <>
+                    <AlertTriangle className="w-3 h-3" />
+                    {t('Error de sintaxis')}
+                  </>
+                )}
+              </span>
+            )}
+            {isJson && !readOnly && validation?.valid && (
+              <button
+                type="button"
+                onClick={handleFormatJson}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[var(--border-subtle)] text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              >
+                <Sparkles className="w-3 h-3" />
+                {t('Formatear')}
+              </button>
+            )}
+            {isMd && (
+              <div className="inline-flex items-center rounded-full border border-[var(--border-subtle)] p-0.5 bg-[var(--bg-canvas)] text-[11.5px]">
+                <button
+                  type="button"
+                  onClick={() => setMdMode('code')}
+                  title={t('Código')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${mdMode === 'code' ? 'bg-[var(--bg-active)] text-[var(--accent)] font-medium' : 'text-[var(--text-secondary)]'}`}
+                >
+                  <Code2 className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMdMode('split')}
+                  title={t('Dividido')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${mdMode === 'split' ? 'bg-[var(--bg-active)] text-[var(--accent)] font-medium' : 'text-[var(--text-secondary)]'}`}
+                >
+                  <Columns2 className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMdMode('preview')}
+                  title={t('Vista previa')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${mdMode === 'preview' ? 'bg-[var(--bg-active)] text-[var(--accent)] font-medium' : 'text-[var(--text-secondary)]'}`}
+                >
+                  <Eye className="w-3 h-3" />
+                </button>
+              </div>
+            )}
             {!readOnly && (
               <button
                 type="button"
@@ -218,16 +299,45 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({ item, onClose,
                 {t('Abrir en solo lectura')}
               </button>
             </div>
+          ) : isMd && mdMode !== 'code' ? (
+            <div className={`h-full grid ${mdMode === 'split' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'}`}>
+              {mdMode === 'split' && (
+                <div className="h-full overflow-auto border-r border-[var(--border-subtle)]">
+                  <CodeMirror
+                    value={content}
+                    height="100%"
+                    className="h-full text-[13.5px]"
+                    theme={darkMode ? 'dark' : 'light'}
+                    extensions={extensions}
+                    editable={!readOnly}
+                    onChange={(val) => setContent(val)}
+                  />
+                </div>
+              )}
+              <article
+                className="h-full overflow-auto p-6 prose-kova text-[14px] leading-relaxed text-[var(--text-primary)] space-y-3 [&_h1]:text-2xl [&_h1]:font-bold [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:text-lg [&_h3]:font-semibold [&_code]:font-mono [&_code]:text-[12.5px] [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded [&_code]:bg-[var(--bg-sidebar)] [&_pre]:p-3.5 [&_pre]:rounded-xl [&_pre]:bg-[var(--bg-sidebar)] [&_pre]:overflow-x-auto [&_pre_code]:p-0 [&_a]:text-[var(--accent)] [&_a]:underline [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 [&_blockquote]:border-l-2 [&_blockquote]:border-[var(--accent)] [&_blockquote]:pl-3 [&_blockquote]:text-[var(--text-secondary)] [&_hr]:border-[var(--border-subtle)]"
+                dangerouslySetInnerHTML={{ __html: markdownHtml }}
+              />
+            </div>
           ) : (
-            <CodeMirror
-              value={content}
-              height="100%"
-              className="h-full text-[13.5px]"
-              theme={darkMode ? 'dark' : 'light'}
-              extensions={extensions}
-              editable={!readOnly}
-              onChange={(val) => setContent(val)}
-            />
+            <div className="h-full flex flex-col">
+              {validation && !validation.valid && validation.error && (
+                <div className="px-4 py-1.5 text-[12px] bg-red-500/10 text-red-600 dark:text-red-400 border-b border-red-500/20 font-mono truncate">
+                  {validation.error}
+                </div>
+              )}
+              <div className="flex-1 overflow-auto">
+                <CodeMirror
+                  value={content}
+                  height="100%"
+                  className="h-full text-[13.5px]"
+                  theme={darkMode ? 'dark' : 'light'}
+                  extensions={extensions}
+                  editable={!readOnly}
+                  onChange={(val) => setContent(val)}
+                />
+              </div>
+            </div>
           )}
         </div>
       </div>

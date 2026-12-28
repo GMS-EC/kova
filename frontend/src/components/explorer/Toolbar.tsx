@@ -8,6 +8,7 @@ import {
   Download,
   Edit3,
   FolderInput,
+  GitCompare,
   LayoutGrid,
   List,
   Trash2,
@@ -21,6 +22,7 @@ interface ToolbarProps {
   splitView?: boolean;
   onToggleSplitView?: () => void;
   onBatchRename?: () => void;
+  onCompare?: () => void;
   onBatchDownload: () => void;
   onBatchMove: () => void;
   onBatchCopy: () => void;
@@ -33,6 +35,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   splitView = false,
   onToggleSplitView,
   onBatchRename,
+  onCompare,
   onBatchDownload,
   onBatchMove,
   onBatchCopy,
@@ -112,6 +115,12 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               <button type="button" onClick={onBatchRename} className={`${batchBtn} shrink-0 whitespace-nowrap`}>
                 <Edit3 className="w-3.5 h-3.5" />
                 {t('Renombrar lote')}
+              </button>
+            )}
+            {selectedPaths.length === 2 && onCompare && (
+              <button type="button" onClick={onCompare} className={`${batchBtn} shrink-0 whitespace-nowrap`}>
+                <GitCompare className="w-3.5 h-3.5" />
+                {t('Comparar')}
               </button>
             )}
             <button
