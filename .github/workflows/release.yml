@@ -73,7 +73,6 @@ jobs:
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
-      image_name: ${{ steps.version.outputs.image_name }}
       is_prerelease: ${{ steps.version.outputs.is_prerelease }}
       should_release: ${{ steps.version.outputs.should_release }}
     steps:
@@ -109,11 +108,9 @@ jobs:
           if [[ "$VER" == *-* ]]; then
             IS_PRE="true"
           fi
-          IMAGE_NAME="${{ secrets.DOCKERHUB_USERNAME }}/kova"
 
           echo "tag=${RAW_TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
-          echo "image_name=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
           echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
 
@@ -142,7 +139,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ needs.prepare.outputs.image_name }}
+          images: ${{ secrets.DOCKERHUB_USERNAME }}/kova
           tags: |
             type=semver,pattern={{version}},value=${{ needs.prepare.outputs.tag }}
             type=semver,pattern={{major}}.{{minor}},value=${{ needs.prepare.outputs.tag }}
@@ -173,7 +170,7 @@ jobs:
         shell: bash
         run: |
           VER="${{ needs.prepare.outputs.version }}"
-          IMAGE="${{ needs.prepare.outputs.image_name }}"
+          IMAGE="${{ secrets.DOCKERHUB_USERNAME }}/kova"
           OUT_FILE="${RUNNER_TEMP}/release_notes.md"
 
           awk -v ver="## [${VER}]" '

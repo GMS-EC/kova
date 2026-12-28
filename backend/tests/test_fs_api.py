@@ -164,23 +164,37 @@ def test_compress_and_extract(client) -> None:
         json={"paths": [str(folder)], "destination_name": "backup", "format": "zip"},
     )
     assert res.status_code == 200
-    out_zip = Path(res.json()["output_path"])
+    compress_data = res.json()
+    out_zip = Path(compress_data["output_path"])
+    compress_task_id = compress_data["task_id"]
 
-    for _ in range(50):
-        if out_zip.exists() and out_zip.stat().st_size > 0:
-            break
+    compress_status = None
+    for _ in range(100):
+        t_res = tc.get(f"/api/tasks/{compress_task_id}")
+        if t_res.status_code == 200:
+            compress_status = t_res.json().get("task", {}).get("status")
+            if compress_status != "running":
+                break
         time.sleep(0.05)
+    assert compress_status == "completed"
     assert out_zip.exists()
 
     dest = root / "restored"
     res = tc.post("/api/fs/extract", json={"path": str(out_zip), "destination_dir": str(dest)})
     assert res.status_code == 200
+    extract_task_id = res.json()["task_id"]
+
+    extract_status = None
+    for _ in range(100):
+        t_res = tc.get(f"/api/tasks/{extract_task_id}")
+        if t_res.status_code == 200:
+            extract_status = t_res.json().get("task", {}).get("status")
+            if extract_status != "running":
+                break
+        time.sleep(0.05)
+    assert extract_status == "completed"
 
     restored_file = dest / "src" / "data.txt"
-    for _ in range(50):
-        if restored_file.exists():
-            break
-        time.sleep(0.05)
     assert restored_file.exists()
     assert restored_file.read_text(encoding="utf-8") == "12345"
 
