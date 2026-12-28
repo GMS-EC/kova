@@ -487,3 +487,37 @@ def test_remote_backup_job_uploads_to_agent(env_setup):
             mock_http.post.assert_called_once()
             assert mock_http.post.call_args.args[0] == "http://192.168.1.90:8909/api/fs/upload"
             assert mock_http.post.call_args.kwargs["headers"]["X-Kova-Agent-Token"] == "bk-tok"
+            assert mock_http.post.call_args.kwargs["headers"]["X-Kova-Forwarded-Role"] == "admin"
+
+        # Backup creado por un editor debe propagar rol 'editor' y allowed_paths, nunca 'admin'
+        client.post(
+            "/api/users",
+            json={
+                "username": "bkeditor",
+                "password": "Password123!",
+                "role": "editor",
+                "allowed_paths": [str(root)],
+                "allowed_nodes": [node_id],
+            },
+        )
+        with TestClient(app) as ed_client:
+            assert ed_client.post("/api/auth/login", json={"username": "bkeditor", "password": "Password123!"}).status_code == 200
+            ed_job = ed_client.post(
+                "/api/backups",
+                json={
+                    "name": "Editor Remote BK",
+                    "source_path": str(src_file),
+                    "destination_path": str(root),
+                    "schedule": "daily",
+                    "dest_node_id": node_id,
+                },
+            )
+            assert ed_job.status_code == 200, ed_job.text
+            ed_job_id = ed_job.json()["job"]["id"]
+            mock_http.post.reset_mock()
+            with patch("app.routers.backups.httpx.Client", return_value=mock_http):
+                ed_ran = ed_client.post(f"/api/backups/{ed_job_id}/run")
+                assert ed_ran.status_code == 200, ed_ran.text
+                hdrs = mock_http.post.call_args.kwargs["headers"]
+                assert hdrs["X-Kova-Forwarded-Role"] == "editor"
+                assert "X-Kova-Forwarded-Paths" in hdrs

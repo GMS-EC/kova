@@ -20,7 +20,8 @@ import type {
 import { translateDynamic, type Language } from '../i18n';
 import { generateUUID } from '../utils/compat';
 
-const PREFS_KEY = 'archivos_prefs_v1';
+const PREFS_KEY = 'kova_prefs_v1';
+const LEGACY_PREFS_KEY = 'archivos_prefs_v1';
 let activeNavController: AbortController | null = null;
 
 interface SavedPrefs {
@@ -40,7 +41,7 @@ function getSystemDarkMode(): boolean {
 
 function hasSavedDarkMode(): boolean {
   try {
-    const raw = localStorage.getItem(PREFS_KEY);
+    const raw = localStorage.getItem(PREFS_KEY) ?? localStorage.getItem(LEGACY_PREFS_KEY);
     if (!raw) return false;
     const parsed = JSON.parse(raw);
     return typeof parsed?.darkMode === 'boolean';
@@ -52,7 +53,7 @@ function hasSavedDarkMode(): boolean {
 function loadPrefs(): SavedPrefs {
   const sysDark = getSystemDarkMode();
   try {
-    const raw = localStorage.getItem(PREFS_KEY);
+    const raw = localStorage.getItem(PREFS_KEY) ?? localStorage.getItem(LEGACY_PREFS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       return {

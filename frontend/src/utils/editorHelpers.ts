@@ -105,7 +105,7 @@ function escapeHtml(text: string): string {
 function formatInlineMarkdown(escapedLine: string): string {
   let out = escapedLine;
   out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
-  out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label: string, url: string) => {
+  out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)<>"'&]+)\)/g, (_m, label: string, url: string) => {
     return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
   });
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');

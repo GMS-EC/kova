@@ -15,14 +15,14 @@ from pathlib import Path
 
 import httpx
 import psutil
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from ..config import get_app_version, get_settings
 from ..database import get_db, rows_to_dicts, utc_now_iso
-from ..security import require_admin, require_auth, require_write
+from ..security import require_admin, require_auth, require_elevation_if_needed, require_write
 from ..utils import build_access_urls, get_local_ips, get_system_mounts
 
 router = APIRouter(prefix="/api", tags=["system"])
@@ -78,7 +78,8 @@ def _is_restricted_user(user: dict) -> list[Path] | None:
 
 
 @router.get("/system/export-db")
-def export_database(_admin: dict = Depends(require_admin)) -> FileResponse:
+def export_database(request: Request, admin: dict = Depends(require_admin)) -> FileResponse:
+    require_elevation_if_needed(request, admin, force=True)
     fd, tmp_path = tempfile.mkstemp(prefix="kova-export-", suffix=".db")
     os.close(fd)
     try:

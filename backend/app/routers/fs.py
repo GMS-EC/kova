@@ -715,6 +715,7 @@ async def upload_file(
     else:
         safe_name = validate_entry_name(file.filename or "archivo")
         target = resolve_safe_path(str(dest_dir / safe_name), allowed_roots)
+    require_elevation_if_needed(request, user, paths=[target])
 
     settings = get_settings()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -1315,10 +1316,11 @@ def _extract_sync(archive_path: Path, dest_dir: Path, task: TaskState) -> None:
 
 
 @router.post("/extract")
-async def extract_archive(payload: ExtractRequest, user: dict = Depends(require_write)) -> dict:
+async def extract_archive(payload: ExtractRequest, request: Request, user: dict = Depends(require_write)) -> dict:
     allowed_roots = await asyncio.to_thread(get_allowed_roots, user)
     archive_path = resolve_safe_path(payload.path, allowed_roots)
     dest_dir = resolve_safe_path(payload.destination_dir, allowed_roots)
+    require_elevation_if_needed(request, user, paths=[dest_dir])
     if not archive_path.exists() or not archive_path.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Archivo comprimido no encontrado")
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -1687,7 +1689,7 @@ def _remote_download_sync(url: str, target_path: Path, task: TaskState) -> None:
 
 
 @router.post("/remote-download")
-async def remote_download(payload: RemoteDownloadRequest, user: dict = Depends(require_write)) -> dict:
+async def remote_download(payload: RemoteDownloadRequest, request: Request, user: dict = Depends(require_write)) -> dict:
     safe_url = await asyncio.to_thread(_validate_remote_url, payload.url)
     allowed_roots = await asyncio.to_thread(get_allowed_roots, user)
     dest_dir = resolve_safe_path(payload.destination, allowed_roots)
@@ -1698,6 +1700,7 @@ async def remote_download(payload: RemoteDownloadRequest, user: dict = Depends(r
     raw_name = payload.filename.strip() if payload.filename and payload.filename.strip() else inferred
     safe_name = validate_entry_name(raw_name)
     target = unique_destination_path(resolve_safe_path(str(dest_dir / safe_name), allowed_roots))
+    require_elevation_if_needed(request, user, paths=[target])
 
     task = task_manager.create_task("download", f"Descargando {target.name}", total_bytes=0)
 
@@ -2356,7 +2359,7 @@ def chown_entry(payload: ChownRequest, request: Request, user: dict = Depends(re
 
 
 @router.post("/symlink")
-def create_symlink(payload: SymlinkRequest, user: dict = Depends(require_write)) -> dict:
+def create_symlink(payload: SymlinkRequest, request: Request, user: dict = Depends(require_write)) -> dict:
     allowed_roots = get_allowed_roots(user)
     parent = resolve_safe_path(payload.parent_path, allowed_roots)
     if not parent.exists() or not parent.is_dir():
@@ -2365,6 +2368,7 @@ def create_symlink(payload: SymlinkRequest, user: dict = Depends(require_write))
     name = validate_entry_name(payload.name)
     resolved_target = resolve_safe_path(payload.target_path, allowed_roots)
     link_path = resolve_safe_path(str(parent / name), allowed_roots)
+    require_elevation_if_needed(request, user, paths=[link_path])
     if link_path.exists() or link_path.is_symlink():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Ya existe un elemento con ese nombre")
 
@@ -2625,6 +2629,7 @@ def batch_rename_entries(
         plan.append((src, dst))
 
     src_set = {s for s, _ in plan}
+    require_elevation_if_needed(request, user, paths=[p for pair in plan for p in pair])
     for _src, dst in plan:
         if dst.exists() and dst not in src_set:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Ya existe '{dst.name}' en la carpeta")

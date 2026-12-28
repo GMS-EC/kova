@@ -166,6 +166,34 @@ export const api = {
   systemMetrics: () => request<SystemMetrics>('/api/system/metrics'),
   systemSmart: () => request<SmartStatus>('/api/system/smart'),
   exportDbUrl: () => '/api/system/export-db',
+  downloadExportDb: async (_retriedElevation = false): Promise<void> => {
+    const res = await fetch('/api/system/export-db', { credentials: 'include' });
+    if (res.status === 428 && !_retriedElevation && elevationHandler) {
+      const ok = await elevationHandler();
+      if (ok) return api.downloadExportDb(true);
+    }
+    if (res.status === 401 && unauthorizedHandler) unauthorizedHandler();
+    if (!res.ok) {
+      let detail = `Error ${res.status}`;
+      try {
+        const data = await res.json();
+        detail = data.detail || data.message || detail;
+      } catch {
+      }
+      throw new ApiError(detail, res.status);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const cd = res.headers.get('content-disposition') || '';
+    const match = cd.match(/filename="?([^";]+)"?/i);
+    a.download = match ? match[1] : 'kova-config.db';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
   dockerContainers: () => request<{ containers: DockerContainer[] }>('/api/docker/containers'),
   dockerLogs: (id: string, tail = 120) =>
     request<{ id: string; logs: string }>(`/api/docker/containers/${encodeURIComponent(id)}/logs?tail=${tail}`),

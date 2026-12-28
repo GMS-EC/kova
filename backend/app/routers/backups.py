@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import shutil
 import os
@@ -72,12 +73,20 @@ def send_webhook_notification(title: str, message: str) -> bool:
         return False
 
 
-def _upload_to_remote_node(src: Path, dest_dir: str, node: dict) -> str:
+def _upload_to_remote_node(src: Path, dest_dir: str, node: dict, owner_user: dict | None = None) -> str:
+    role = (owner_user.get("role") or "editor") if owner_user else "admin"
+    username = (owner_user.get("username") or "kova-backup") if owner_user else "kova-backup"
     headers = {
         "X-Kova-Agent-Token": node["token"],
-        "X-Kova-Forwarded-Role": "admin",
-        "X-Kova-Forwarded-User": "kova-backup",
+        "X-Kova-Forwarded-Role": str(role),
+        "X-Kova-Forwarded-User": str(username),
     }
+    if owner_user and role != "admin":
+        fwd_paths = list(owner_user.get("allowed_paths") or [])
+        if not fwd_paths and owner_user.get("home_root"):
+            fwd_paths = [str(owner_user["home_root"])]
+        if fwd_paths:
+            headers["X-Kova-Forwarded-Paths"] = json.dumps(fwd_paths)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     base_rel = f"{src.name}_{stamp}"
     with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=120.0, write=120.0, pool=10.0)) as client:
@@ -124,7 +133,7 @@ def _run_backup_job(job: dict) -> str:
         node = get_active_node(int(dest_node_id))
         if node is None:
             raise RuntimeError("Servidor destino no encontrado o deshabilitado")
-        return _upload_to_remote_node(src, job["destination_path"], node)
+        return _upload_to_remote_node(src, job["destination_path"], node, owner_user)
 
     dst_parent = resolve_safe_path(job["destination_path"], allowed_roots)
     dst_parent.mkdir(parents=True, exist_ok=True)

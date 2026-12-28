@@ -103,7 +103,7 @@ async def security_headers_and_origin_middleware(request: Request, call_next):
     settings = get_settings()
     if (
         request.method in MUTATING_METHODS
-        and settings.cookie_name in request.cookies
+        and (settings.cookie_name in request.cookies or "archivos_session" in request.cookies)
     ):
         origin = request.headers.get("origin")
         if origin:

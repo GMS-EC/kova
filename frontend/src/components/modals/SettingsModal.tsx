@@ -1293,14 +1293,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                     {t('Descarga una copia consistente de SQLite (usuarios, favoritos, etiquetas y nodos).')}
                   </p>
                 </div>
-                <a
-                  href={api.exportDbUrl()}
-                  download
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[var(--border-menu)] bg-[var(--bg-elevated)] text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                <button
+                  type="button"
+                  onClick={() => {
+                    void api.downloadExportDb().catch((err) =>
+                      addToast(err instanceof Error ? err.message : t('Error en la operación'), 'error')
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[var(--border-menu)] bg-[var(--bg-elevated)] text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   {t('Descargar base de datos (.db)')}
-                </a>
+                </button>
               </div>
             )}
 

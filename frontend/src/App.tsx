@@ -523,7 +523,7 @@ function MainApp() {
         selectAll();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault();
-        window.dispatchEvent(new Event('archivos:focus-search'));
+        window.dispatchEvent(new Event('kova:focus-search'));
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && selectedPaths.length) {
         e.preventDefault();
         setClipboard({ mode: 'copy', paths: selectedPaths });

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from ..database import get_db, utc_now_iso
-from ..security import get_allowed_roots, require_auth, require_write, resolve_safe_path
+from ..security import get_allowed_roots, is_within_roots, require_auth, require_write, resolve_safe_path
 from .fs import _serialize_item
 
 router = APIRouter(prefix="/api/tags", tags=["tags"])
@@ -40,22 +40,37 @@ def _normalize_color(raw: str) -> str:
 
 
 @router.get("")
-def list_tags(_user: dict = Depends(require_auth)) -> dict:
+def list_tags(user: dict = Depends(require_auth)) -> dict:
     with get_db() as conn:
-        rows = conn.execute(
-            """
-            SELECT tag, MAX(color) AS color, COUNT(*) AS count
-            FROM file_tags
-            GROUP BY tag
-            ORDER BY count DESC, tag ASC
-            """
-        ).fetchall()
-    return {
-        "tags": [
-            {"tag": r["tag"], "color": r["color"], "count": int(r["count"])}
-            for r in rows
-        ]
-    }
+        if user.get("role") == "admin":
+            rows = conn.execute(
+                """
+                SELECT tag, MAX(color) AS color, COUNT(*) AS count
+                FROM file_tags
+                GROUP BY tag
+                ORDER BY count DESC, tag ASC
+                """
+            ).fetchall()
+            return {
+                "tags": [
+                    {"tag": r["tag"], "color": r["color"], "count": int(r["count"])}
+                    for r in rows
+                ]
+            }
+        raw_rows = conn.execute("SELECT path, tag, color FROM file_tags").fetchall()
+    allowed_roots = get_allowed_roots(user)
+    counts: dict[str, dict] = {}
+    for r in raw_rows:
+        try:
+            target = resolve_safe_path(r["path"], allowed_roots)
+        except HTTPException:
+            continue
+        if not is_within_roots(target, allowed_roots):
+            continue
+        entry = counts.setdefault(r["tag"], {"tag": r["tag"], "color": r["color"], "count": 0})
+        entry["count"] += 1
+    ordered = sorted(counts.values(), key=lambda x: (-x["count"], x["tag"]))
+    return {"tags": ordered}
 
 
 @router.get("/path")

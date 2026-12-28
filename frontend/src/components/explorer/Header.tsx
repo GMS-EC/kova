@@ -84,8 +84,8 @@ export const Header: React.FC<HeaderProps> = ({
       setSearchOpen(true);
       window.setTimeout(() => searchInputRef.current?.focus(), 30);
     };
-    window.addEventListener('archivos:focus-search', onFocusSearch);
-    return () => window.removeEventListener('archivos:focus-search', onFocusSearch);
+    window.addEventListener('kova:focus-search', onFocusSearch);
+    return () => window.removeEventListener('kova:focus-search', onFocusSearch);
   }, []);
 
   useEffect(() => {

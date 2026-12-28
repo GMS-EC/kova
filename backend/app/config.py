@@ -67,7 +67,7 @@ class Settings:
     terminal_enabled: bool = False
     webdav_enabled: bool = False
     upload_tmp_ttl_hours: int = 24
-    cookie_name: str = "archivos_session"
+    cookie_name: str = "kova_session"
     elevation_cookie_name: str = "kova_elevated"
     elevation_required: bool = True
     elevation_ttl_minutes: int = 15

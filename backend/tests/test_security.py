@@ -180,7 +180,7 @@ def test_security_headers_and_null_origin_blocked(tmp_path: Path, monkeypatch: p
             "/api/fs/mkdir",
             json={"path": str(tmp_path / "root"), "name": "nope"},
             headers={"Origin": "null"},
-            cookies={"archivos_session": "dummy"},
+            cookies={"kova_session": "dummy"},
         )
         assert bad.status_code == 403
 
@@ -217,7 +217,7 @@ def test_jwt_revoked_on_logout_and_password_change(tmp_path: Path, monkeypatch: 
     with TestClient(app) as client:
         r = client.post("/api/auth/setup", json={"username": "admin", "password": "Password1!"})
         assert r.status_code == 200
-        old_token = client.cookies.get("archivos_session")
+        old_token = client.cookies.get("kova_session")
         assert old_token
 
         assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {old_token}"}).status_code == 200
@@ -226,7 +226,7 @@ def test_jwt_revoked_on_logout_and_password_change(tmp_path: Path, monkeypatch: 
         assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {old_token}"}).status_code == 401
 
         assert client.post("/api/auth/login", json={"username": "admin", "password": "Password1!"}).status_code == 200
-        before_pw = client.cookies.get("archivos_session")
+        before_pw = client.cookies.get("kova_session")
         assert before_pw
         cp = client.post(
             "/api/auth/change-password",
@@ -643,7 +643,9 @@ def test_export_db_smart_and_docker_endpoints(tmp_path: Path, monkeypatch: pytes
     with TestClient(app) as client:
         assert client.post("/api/auth/setup", json={"username": "admin", "password": "AdminPassword123!"}).status_code == 200
 
-        # Export DB devuelve un archivo SQLite válido para admin
+        # Export DB exige modo elevado (428) y tras elevar devuelve un SQLite válido
+        assert client.get("/api/system/export-db").status_code == 428
+        assert client.post("/api/auth/elevate", json={"password": "AdminPassword123!"}).status_code == 200
         exp = client.get("/api/system/export-db")
         assert exp.status_code == 200, exp.text
         assert exp.content.startswith(b"SQLite format 3\x00")
@@ -709,7 +711,70 @@ def test_export_db_smart_and_docker_endpoints(tmp_path: Path, monkeypatch: pytes
             "/api/users",
             json={"username": "ed2", "password": "EditorPassword123!", "role": "editor", "allowed_paths": [str(root_dir)]},
         )
+        # Etiqueta creada por admin fuera de una carpeta restringida no debe filtrarse al editor
+        outside_dir = tmp_path / "outside"
+        outside_dir.mkdir(parents=True, exist_ok=True)
+        secret_file = outside_dir / "secret.txt"
+        secret_file.write_text("secret", encoding="utf-8")
+        from app.database import get_db, utc_now_iso
+        with get_db() as conn:
+            conn.execute(
+                "INSERT INTO file_tags (path, tag, color, created_at) VALUES (?, ?, ?, ?)",
+                (str(secret_file), "PrivadaAdmin", "#DC2626", utc_now_iso()),
+            )
         with TestClient(app) as ed_client:
             assert ed_client.post("/api/auth/login", json={"username": "ed2", "password": "EditorPassword123!"}).status_code == 200
             assert ed_client.get("/api/system/export-db").status_code == 403
             assert ed_client.get("/api/docker/containers").status_code == 403
+            ed_tags = ed_client.get("/api/tags").json()["tags"]
+            assert all(t["tag"] != "PrivadaAdmin" for t in ed_tags)
+
+
+def test_elevation_enforced_on_system_write_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import patch
+    from fastapi.testclient import TestClient
+    from app.database import init_db
+    from app.main import app
+
+    root_dir = tmp_path / "root"
+    data_dir = tmp_path / "data"
+    root_dir.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
+
+    # Creamos una ruta que simule /host/etc dentro de root para probar el bloqueo 428 sin tocar el host real
+    fake_etc = root_dir / "host" / "etc"
+    fake_etc.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("ROOT_DIR", str(root_dir))
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("ELEVATION_REQUIRED", "true")
+    monkeypatch.setenv("JWT_SECRET", "test-secret-elev-endpoints-1234567890-abc")
+    init_db()
+
+    with TestClient(app) as client:
+        assert client.post("/api/auth/setup", json={"username": "admin", "password": "AdminPassword123!"}).status_code == 200
+
+        with patch("app.security.is_protected_system_path", return_value=True):
+            assert client.post(
+                "/api/fs/upload",
+                data={"destination": str(fake_etc)},
+                files={"file": ("test.conf", b"abc", "text/plain")},
+            ).status_code == 428
+            assert client.post(
+                "/api/fs/upload/init",
+                json={
+                    "destination": str(fake_etc),
+                    "filename": "big.conf",
+                    "total_size": 100,
+                    "total_chunks": 1,
+                    "chunk_size": 64 * 1024,
+                },
+            ).status_code == 428
+            assert client.post(
+                "/api/fs/symlink",
+                json={
+                    "parent_path": str(fake_etc),
+                    "name": "lnk",
+                    "target_path": str(root_dir),
+                },
+            ).status_code == 428
