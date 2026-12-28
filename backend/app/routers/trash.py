@@ -173,7 +173,7 @@ def _is_trash_item_allowed(original_path: str, allowed_roots: list[Path]) -> boo
 
 
 def _is_safe_trash_storage_path(trash_path: Path) -> bool:
-    """Valida que trash_path esté dentro de DATA_DIR/trash o .arka_trash."""
+    """Valida que trash_path esté dentro de DATA_DIR/trash o .kova_trash."""
     try:
         resolved = trash_path.resolve(strict=False)
     except OSError:
@@ -182,10 +182,7 @@ def _is_safe_trash_storage_path(trash_path: Path) -> bool:
     trash_dir_resolved = settings.trash_dir.resolve(strict=False)
     if resolved != trash_dir_resolved and resolved.is_relative_to(trash_dir_resolved):
         return True
-    return (
-        (TRASH_FOLDER_NAME in resolved.parts and resolved.name != TRASH_FOLDER_NAME)
-        or (".arka_trash" in resolved.parts and resolved.name != ".arka_trash")
-    )
+    return TRASH_FOLDER_NAME in resolved.parts and resolved.name != TRASH_FOLDER_NAME
 
 
 @router.get("")
