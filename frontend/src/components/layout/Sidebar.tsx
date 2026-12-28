@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  Box,
   Check,
   ChevronDown,
   Database,
@@ -17,6 +18,7 @@ import {
   Server,
   Settings,
   Share2,
+  Tag,
   Terminal,
   Trash2,
   X,
@@ -64,10 +66,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
     mobileSidebarOpen,
     authEnabled,
     user,
+    systemInfo,
     setMobileSidebarOpen,
     setActiveNodeId,
     navigateTo,
     setActiveView,
+    setSearchQuery,
+    setSearchResults,
     refreshSidebar,
     addToast,
   } = useStore();
@@ -77,7 +82,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [dragOverPath, setDragOverPath] = useState<string | null>(null);
   const [serverMenuOpen, setServerMenuOpen] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<{ prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> } | null>(null);
+  const [sidebarTags, setSidebarTags] = useState<{ tag: string; color: string; count: number }[]>([]);
   const serverMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .listTags()
+      .then((res) => {
+        if (active) setSidebarTags(res.tags);
+      })
+      .catch(() => undefined);
+    const onTagsChanged = () => {
+      void api.listTags().then((res) => setSidebarTags(res.tags)).catch(() => undefined);
+    };
+    window.addEventListener('kova:tags-changed', onTagsChanged);
+    return () => {
+      active = false;
+      window.removeEventListener('kova:tags-changed', onTagsChanged);
+    };
+  }, [activeNodeId]);
 
   useEffect(() => {
     const onBeforeInstall = (e: Event) => {
@@ -408,6 +432,49 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <Activity className="w-4 h-4 shrink-0" strokeWidth={1.8} />
           <span className="truncate">{t('Monitor')}</span>
         </button>
+
+        {isAdmin && systemInfo?.docker_enabled && (
+          <button
+            type="button"
+            onClick={() => setActiveView('docker')}
+            className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13.5px] transition-colors ${
+              activeView === 'docker'
+                ? 'bg-[var(--bg-active)] text-[var(--text-active)] font-semibold'
+                : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)] font-medium'
+            }`}
+          >
+            <Box className="w-4 h-4 shrink-0" strokeWidth={1.8} />
+            <span className="truncate">Docker</span>
+          </button>
+        )}
+
+        {sidebarTags.length > 0 && (
+          <div className="px-2 py-1.5 space-y-1">
+            <p className="text-[10.5px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+              {t('Etiquetas')}
+            </p>
+            <div className="flex flex-wrap gap-1">
+              {sidebarTags.slice(0, 8).map((tg) => (
+                <button
+                  key={tg.tag}
+                  type="button"
+                  onClick={() => {
+                    void api.listTaggedFiles(tg.tag).then((res) => {
+                      setActiveView('explorer');
+                      setSearchQuery(`#${tg.tag}`);
+                      setSearchResults(res.items);
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium text-white hover:opacity-90"
+                  style={{ backgroundColor: tg.color }}
+                >
+                  <Tag className="w-2.5 h-2.5" />
+                  {tg.tag}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <button
           type="button"

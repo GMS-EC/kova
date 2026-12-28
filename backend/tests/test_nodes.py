@@ -444,3 +444,46 @@ def test_cross_server_transfer_permissions_and_upload(env_setup):
             assert call_args.kwargs["headers"]["X-Kova-Agent-Token"] == "rem-tok"
         finally:
             nodes_router._proxy_client = None
+
+
+def test_remote_backup_job_uploads_to_agent(env_setup):
+    root = env_setup["root_dir"]
+    src_file = root / "hello.txt"
+
+    with TestClient(app) as client:
+        _setup_admin(client)
+        node_res = client.post(
+            "/api/nodes",
+            json={"name": "BK-NODE", "url": "http://192.168.1.90:8909", "token": "bk-tok"},
+        )
+        node_id = node_res.json()["node"]["id"]
+
+        created = client.post(
+            "/api/backups",
+            json={
+                "name": "Remote Hello",
+                "source_path": str(src_file),
+                "destination_path": "/host/backups",
+                "schedule": "daily",
+                "dest_node_id": node_id,
+            },
+        )
+        assert created.status_code == 200, created.text
+        job_id = created.json()["job"]["id"]
+        assert created.json()["job"]["dest_node_id"] == node_id
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.raise_for_status = MagicMock()
+        mock_http = MagicMock()
+        mock_http.__enter__ = MagicMock(return_value=mock_http)
+        mock_http.__exit__ = MagicMock(return_value=False)
+        mock_http.post = MagicMock(return_value=mock_resp)
+
+        with patch("app.routers.backups.httpx.Client", return_value=mock_http):
+            ran = client.post(f"/api/backups/{job_id}/run")
+            assert ran.status_code == 200, ran.text
+            assert ran.json()["destination"].startswith("BK-NODE:/host/backups/")
+            mock_http.post.assert_called_once()
+            assert mock_http.post.call_args.args[0] == "http://192.168.1.90:8909/api/fs/upload"
+            assert mock_http.post.call_args.kwargs["headers"]["X-Kova-Agent-Token"] == "bk-tok"

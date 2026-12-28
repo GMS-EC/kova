@@ -98,6 +98,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
   const [bkSrc, setBkSrc] = useState(systemInfo?.root_dir || '');
   const [bkDst, setBkDst] = useState('');
   const [bkSchedule, setBkSchedule] = useState<'daily' | 'weekly'>('daily');
+  const [bkDestNodeId, setBkDestNodeId] = useState<string>('');
   const [webhookUrl, setWebhookUrl] = useState('');
   const [lowDiskAlert, setLowDiskAlert] = useState(true);
   const [backupAlert, setBackupAlert] = useState(true);
@@ -151,6 +152,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
       void api.listNodes().then((r) => setNodes(r.nodes)).catch(() => undefined);
     } else if (tab === 'backups') {
       void api.listBackups().then((r) => setBackups(r.jobs)).catch(() => undefined);
+      void api.listNodes().then((r) => setNodes(r.nodes)).catch(() => undefined);
       void api.getNotificationSettings().then((r) => {
         setWebhookUrl(r.webhook_url);
         setLowDiskAlert(r.low_disk_alert);
@@ -316,7 +318,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
   const handleCreateBackup = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await api.createBackup({ name: bkName.trim(), source_path: bkSrc.trim(), destination_path: bkDst.trim(), schedule: bkSchedule });
+      await api.createBackup({
+        name: bkName.trim(),
+        source_path: bkSrc.trim(),
+        destination_path: bkDst.trim(),
+        schedule: bkSchedule,
+        dest_node_id: bkDestNodeId ? Number(bkDestNodeId) : null,
+      });
       setBkName('');
       setBkDst('');
       const r = await api.listBackups();
@@ -1253,6 +1261,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                   placeholder={t('Carpeta destino')}
                   className="px-3 py-1.5 rounded-xl border border-[var(--border-menu)] bg-[var(--bg-elevated)] text-[12px] font-mono outline-none"
                 />
+                {nodes.length > 0 && (
+                  <select
+                    value={bkDestNodeId}
+                    onChange={(e) => setBkDestNodeId(e.target.value)}
+                    className="sm:col-span-2 px-3 py-1.5 rounded-xl border border-[var(--border-menu)] bg-[var(--bg-elevated)] text-[12.5px] outline-none"
+                  >
+                    <option value="">{t('Destino:')} {t('Servidor local')}</option>
+                    {nodes.map((n) => (
+                      <option key={n.id} value={String(n.id)}>
+                        {t('Destino:')} {n.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
               <div className="flex justify-end">
                 <button type="submit" className="px-4 py-1.5 rounded-full bg-[var(--primary)] text-white text-[12.5px] font-medium">
@@ -1260,6 +1282,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                 </button>
               </div>
             </form>
+
+            {isAdmin && (
+              <div className="p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex items-center justify-between gap-3 flex-wrap">
+                <div>
+                  <p className="text-[13px] font-semibold text-[var(--text-primary)]">
+                    {t('Respaldo de configuración de Kova')}
+                  </p>
+                  <p className="text-[11.5px] text-[var(--text-secondary)]">
+                    {t('Descarga una copia consistente de SQLite (usuarios, favoritos, etiquetas y nodos).')}
+                  </p>
+                </div>
+                <a
+                  href={api.exportDbUrl()}
+                  download
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[var(--border-menu)] bg-[var(--bg-elevated)] text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {t('Descargar base de datos (.db)')}
+                </a>
+              </div>
+            )}
 
             {backups.length > 0 && (
               <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)]">

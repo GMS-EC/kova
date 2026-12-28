@@ -19,6 +19,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Callable, Literal
 from urllib.parse import urlparse
+from uuid import uuid4
 
 import aiofiles
 import httpx
@@ -41,7 +42,7 @@ from pydantic import BaseModel, Field
 from zipstream import ZipStream
 
 from ..config import get_settings
-from ..database import log_audit
+from ..database import get_db, log_audit, utc_now_iso
 from ..security import (
     get_allowed_roots,
     require_admin,
@@ -1018,6 +1019,31 @@ def read_content(
     }
 
 
+def _save_file_revision(target: Path, username: str | None = None, max_keep: int = 10) -> None:
+    if not target.exists() or not target.is_file():
+        return
+    settings = get_settings()
+    if target.stat().st_size > settings.max_edit_file_bytes:
+        return
+    settings.revisions_dir.mkdir(parents=True, exist_ok=True)
+    stored_name = f"{uuid4().hex}.rev"
+    rev_path = settings.revisions_dir / stored_name
+    shutil.copy2(target, rev_path)
+    size = rev_path.stat().st_size
+    with get_db() as conn:
+        conn.execute(
+            "INSERT INTO file_revisions (path, stored_name, size, username, created_at) VALUES (?, ?, ?, ?, ?)",
+            (str(target), stored_name, size, username or "", utc_now_iso()),
+        )
+        old_rows = conn.execute(
+            "SELECT id, stored_name FROM file_revisions WHERE path = ? ORDER BY id DESC LIMIT -1 OFFSET ?",
+            (str(target), max_keep),
+        ).fetchall()
+        for old in old_rows:
+            (settings.revisions_dir / old["stored_name"]).unlink(missing_ok=True)
+            conn.execute("DELETE FROM file_revisions WHERE id = ?", (old["id"],))
+
+
 @router.put("/content")
 def save_content(payload: SaveContentRequest, request: Request, user: dict = Depends(require_write)) -> dict:
     allowed_roots = get_allowed_roots(user)
@@ -1025,6 +1051,11 @@ def save_content(payload: SaveContentRequest, request: Request, user: dict = Dep
     require_elevation_if_needed(request, user, paths=[target])
     if not target.parent.exists():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Carpeta padre no encontrada")
+
+    try:
+        _save_file_revision(target, user.get("username"))
+    except OSError:
+        pass
 
     tmp_path = target.parent / f".{target.name}.tmp.{os.getpid()}"
     try:
@@ -1048,6 +1079,86 @@ def save_content(payload: SaveContentRequest, request: Request, user: dict = Dep
         raise
 
     return {"ok": True, "item": _serialize_item(target)}
+
+
+@router.get("/revisions")
+def list_revisions(
+    path: str = Query(...),
+    user: dict = Depends(require_auth),
+) -> dict:
+    allowed_roots = get_allowed_roots(user)
+    target = resolve_safe_path(path, allowed_roots)
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT id, size, username, created_at FROM file_revisions WHERE path = ? ORDER BY id DESC LIMIT 20",
+            (str(target),),
+        ).fetchall()
+    return {
+        "revisions": [
+            {
+                "id": int(r["id"]),
+                "size": int(r["size"]),
+                "username": r["username"] or "",
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+    }
+
+
+@router.get("/revisions/{rev_id}")
+def get_revision(rev_id: int, user: dict = Depends(require_auth)) -> dict:
+    settings = get_settings()
+    allowed_roots = get_allowed_roots(user)
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT id, path, stored_name, size, username, created_at FROM file_revisions WHERE id = ?",
+            (rev_id,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Revisión no encontrada")
+    resolve_safe_path(row["path"], allowed_roots)
+    rev_path = settings.revisions_dir / row["stored_name"]
+    if not rev_path.is_file():
+        raise HTTPException(status_code=404, detail="Archivo de revisión no encontrado")
+    return {
+        "id": int(row["id"]),
+        "path": row["path"],
+        "size": int(row["size"]),
+        "username": row["username"] or "",
+        "created_at": row["created_at"],
+        "content": rev_path.read_text(encoding="utf-8", errors="replace"),
+    }
+
+
+@router.post("/revisions/{rev_id}/restore")
+def restore_revision(
+    rev_id: int,
+    request: Request,
+    user: dict = Depends(require_write),
+) -> dict:
+    settings = get_settings()
+    allowed_roots = get_allowed_roots(user)
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT id, path, stored_name FROM file_revisions WHERE id = ?",
+            (rev_id,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Revisión no encontrada")
+    target = resolve_safe_path(row["path"], allowed_roots)
+    require_elevation_if_needed(request, user, paths=[target])
+    rev_path = settings.revisions_dir / row["stored_name"]
+    if not rev_path.is_file():
+        raise HTTPException(status_code=404, detail="Archivo de revisión no encontrado")
+    try:
+        _save_file_revision(target, user.get("username"))
+    except OSError:
+        pass
+    tmp_path = target.parent / f".{target.name}.rev.{os.getpid()}"
+    shutil.copy2(rev_path, tmp_path)
+    os.replace(tmp_path, target)
+    return {"ok": True, "item": _serialize_item(target), "content": target.read_text(encoding="utf-8", errors="replace")}
 
 
 def _compress_sync(sources: list[Path], out_path: Path, fmt: str, task: TaskState) -> None:

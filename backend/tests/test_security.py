@@ -620,3 +620,96 @@ def test_system_metrics_endpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         assert "memory" in data and data["memory"]["total"] > 0
         assert "network" in data and "bytes_recv" in data["network"]
         assert "uptime_seconds" in data and data["uptime_seconds"] >= 0
+
+
+def test_export_db_smart_and_docker_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from fastapi.testclient import TestClient
+    from app.database import init_db
+    from app.main import app
+
+    root_dir = tmp_path / "root"
+    data_dir = tmp_path / "data"
+    root_dir.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("ROOT_DIR", str(root_dir))
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("DOCKER_ENABLED", "false")
+    monkeypatch.setenv("JWT_SECRET", "test-secret-v11-extras-1234567890-abcdef")
+    init_db()
+
+    with TestClient(app) as client:
+        assert client.post("/api/auth/setup", json={"username": "admin", "password": "AdminPassword123!"}).status_code == 200
+
+        # Export DB devuelve un archivo SQLite válido para admin
+        exp = client.get("/api/system/export-db")
+        assert exp.status_code == 200, exp.text
+        assert exp.content.startswith(b"SQLite format 3\x00")
+
+        # SMART cuando smartctl no existe
+        with patch("app.routers.system.shutil.which", return_value=None):
+            sm_none = client.get("/api/system/smart")
+            assert sm_none.status_code == 200
+            assert sm_none.json() == {"available": False, "disks": []}
+
+        # SMART con mock de smartctl
+        def _fake_run(cmd, **_kwargs):
+            res = MagicMock()
+            if "--scan" in cmd:
+                res.stdout = json.dumps({"devices": [{"name": "/dev/sda"}]})
+            else:
+                res.stdout = json.dumps({
+                    "model_name": "Samsung SSD",
+                    "smart_status": {"passed": True},
+                    "temperature": {"current": 34},
+                    "power_on_time": {"hours": 1200},
+                })
+            return res
+
+        with patch("app.routers.system.shutil.which", return_value="/usr/sbin/smartctl"), patch(
+            "app.routers.system.subprocess.run", side_effect=_fake_run
+        ):
+            sm_ok = client.get("/api/system/smart")
+            assert sm_ok.status_code == 200
+            assert sm_ok.json()["available"] is True
+            assert sm_ok.json()["disks"][0]["model"] == "Samsung SSD"
+            assert sm_ok.json()["disks"][0]["passed"] is True
+
+        # Docker deshabilitado -> 503
+        assert client.get("/api/docker/containers").status_code == 503
+
+        # Docker habilitado con mock de httpx
+        monkeypatch.setenv("DOCKER_ENABLED", "true")
+        mock_resp = MagicMock()
+        mock_resp.raise_for_status = MagicMock()
+        mock_resp.json = MagicMock(return_value=[
+            {
+                "Id": "1234567890abcdef123456",
+                "Names": ["/kova"],
+                "Image": "marcusm99/kova:latest",
+                "State": "running",
+                "Status": "Up 2 hours",
+                "Ports": [{"PublicPort": 8909, "PrivatePort": 8909, "Type": "tcp"}],
+            }
+        ])
+        mock_client = MagicMock()
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        mock_client.get = AsyncMock(return_value=mock_resp)
+
+        with patch("app.routers.docker_ctl._docker_client", return_value=mock_client):
+            dc = client.get("/api/docker/containers")
+            assert dc.status_code == 200, dc.text
+            assert dc.json()["containers"][0]["name"] == "kova"
+
+        # Editor no puede exportar DB ni gestionar Docker
+        client.post(
+            "/api/users",
+            json={"username": "ed2", "password": "EditorPassword123!", "role": "editor", "allowed_paths": [str(root_dir)]},
+        )
+        with TestClient(app) as ed_client:
+            assert ed_client.post("/api/auth/login", json={"username": "ed2", "password": "EditorPassword123!"}).status_code == 200
+            assert ed_client.get("/api/system/export-db").status_code == 403
+            assert ed_client.get("/api/docker/containers").status_code == 403

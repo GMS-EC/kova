@@ -14,9 +14,17 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 - **Comparador de archivos (*Diff Viewer*):** nuevo modal con algoritmo LCS por líneas, vistas unificada y lado a lado, botón para invertir orden y estadísticas (`+N / -M`), accesible al seleccionar exactamente 2 archivos.
 - **Vista previa Markdown y validación JSON/YAML:** selector `Código | Dividido | Vista previa` seguro (escape HTML anti-XSS) para archivos `.md`/`.markdown`, badge de validez de sintaxis para `.json`/`.yml`/`.yaml` y botón **Formatear** para `.json` en CodeMirror.
 - **Botón "Deshacer" (Undo) en notificaciones:** permite revertir directamente desde el toast el movimiento a la papelera y el renombrado de elementos.
+- **Historial de revisiones en el editor:** guarda automáticamente las últimas 10 versiones de cada archivo editado en `DATA_DIR/revisions` y permite consultarlas y restaurarlas desde el botón **Historial** en CodeMirror.
+- **Etiquetas (tags) sobre archivos y carpetas:** asignación de etiquetas con color desde el menú contextual y filtro rápido desde la barra lateral.
+- **Mini-reproductor de audio continuo:** barra flotante con cola de reproducción de la carpeta actual (play/pausa, anterior/siguiente, progreso y avance automático) mientras navegas por otras carpetas.
+- **Salud S.M.A.R.T. de discos:** consulta opcional mediante `smartctl` (`GET /api/system/smart`) integrada en **Monitor** (compatible con nodos remotos).
+- **Vista ligera de contenedores Docker (opcional):** activable con `DOCKER_ENABLED=true` y `DOCKER_SOCKET` para listar contenedores, ver logs y ejecutar `start`/`stop`/`restart` (requiere admin y modo elevado) tanto en local como en nodos remotos.
+- **Backups programados hacia nodos remotos:** selector opcional de servidor destino (`dest_node_id`) en **Ajustes → Backups** para enviar copias automáticas a un `kova-agent`.
+- **Exportación de configuración de Kova:** descarga de snapshot consistente SQLite (`VACUUM INTO`) desde **Ajustes → Backups** (`GET /api/system/export-db`).
 - **Tests automáticos de frontend:** suite con **Vitest** (`npm test`) cubriendo utilidades, cliente API, store, PWA, editor y diff, integrada en `.github/workflows/ci.yml`.
 
 ### Cambiado
+- **Optimización del bundle frontend:** `SettingsModal` cargado con `lazy()` y separación de `vendor-react` / `vendor-icons` en `vite.config.ts` para acelerar la carga inicial.
 - **Volúmenes nombrados de Docker:** `docker-compose.yml`, la plantilla generada para `kova-agent` y `README.md` ahora usan `kova_data:/app/data` y `kova_agent_data:/app/data` en lugar de `./data:/app/data`, manteniendo acceso completo a `/host` sin bloquear la eliminación de proyectos en gestores como Arcane.
 - **Rendimiento:** caché en memoria de `.jwt_secret` en `config.py` (evita I/O de disco en cada petición HTTP) y reutilización de un cliente `httpx.AsyncClient` compartido con pool de conexiones en el proxy multi-servidor (cerrado en `lifespan`).
 - **PWA mejorada:** `sw.js` actualizado a `kova-shell-v3` con estrategia *network-first* para navegación (evita HTML obsoleto tras actualizar Docker) y botón **Instalar app** en la barra lateral cuando el navegador ofrece instalación.

@@ -3,7 +3,7 @@ import { Activity, Cpu, HardDrive, MemoryStick, Network, RefreshCw, Thermometer 
 import { api } from '../../api/client';
 import { useI18n } from '../../i18n';
 import { useStore } from '../../store/useStore';
-import type { SystemMetrics } from '../../types';
+import type { SmartStatus, SystemMetrics } from '../../types';
 import { formatBytes } from '../../utils/format';
 
 const MAX_POINTS = 30;
@@ -58,7 +58,23 @@ export const MonitorView: React.FC = () => {
   const [cpuHistory, setCpuHistory] = useState<number[]>([]);
   const [memHistory, setMemHistory] = useState<number[]>([]);
   const [netRate, setNetRate] = useState<{ rx: number; tx: number }>({ rx: 0, tx: 0 });
+  const [smart, setSmart] = useState<SmartStatus | null>(null);
   const prevNetRef = useRef<{ ts: number; rx: number; tx: number } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .systemSmart()
+      .then((res) => {
+        if (active) setSmart(res);
+      })
+      .catch(() => {
+        if (active) setSmart(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeNodeId]);
 
   const activeNodeName =
     nodes.find((n) => n.id === activeNodeId)?.name || metrics?.hostname || t('Servidor local');
@@ -218,6 +234,53 @@ export const MonitorView: React.FC = () => {
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+
+          {smart && (
+            <div className="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2.5">
+              <p className="text-[13px] font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                <HardDrive className="w-4 h-4 text-[var(--accent)]" />
+                {t('Salud S.M.A.R.T.')}
+              </p>
+              {!smart.available ? (
+                <p className="text-[12px] text-[var(--text-secondary)]">
+                  {t('smartctl no está instalado en este servidor.')}
+                </p>
+              ) : smart.disks.length === 0 ? (
+                <p className="text-[12px] text-[var(--text-secondary)]">
+                  {t('No se detectaron discos compatibles con S.M.A.R.T.')}
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {smart.disks.map((d) => (
+                    <div
+                      key={d.device}
+                      className="px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[12.5px] font-medium text-[var(--text-primary)] truncate">{d.model}</p>
+                        <p className="text-[11px] font-mono text-[var(--text-secondary)] truncate">
+                          {d.device}
+                          {d.temperature !== null ? ` · ${d.temperature} °C` : ''}
+                          {d.power_on_hours !== null ? ` · ${d.power_on_hours}h` : ''}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 px-2 py-0.5 rounded-full text-[10.5px] font-semibold ${
+                          d.passed === true
+                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                            : d.passed === false
+                              ? 'bg-red-500/15 text-red-600 dark:text-red-400'
+                              : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {d.passed === true ? 'OK' : d.passed === false ? t('Alerta') : '—'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </>

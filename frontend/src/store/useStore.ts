@@ -132,6 +132,8 @@ interface AppState {
   transfers: TransferItem[];
   transfersMinimized: boolean;
   toasts: ToastMessage[];
+  audioQueue: FileItem[];
+  audioIndex: number;
 
   setAuthState: (
     s: Partial<
@@ -178,6 +180,8 @@ interface AppState {
 
   addToast: (text: string, kind?: ToastMessage['kind'], action?: ToastMessage['action']) => void;
   dismissToast: (id: string) => void;
+  setAudioQueue: (items: FileItem[], index: number) => void;
+  clearAudioQueue: () => void;
 }
 
 export const useStore = create<AppState>((set, get) => ({
@@ -221,6 +225,8 @@ export const useStore = create<AppState>((set, get) => ({
   transfers: [],
   transfersMinimized: false,
   toasts: [],
+  audioQueue: [],
+  audioIndex: -1,
 
   setAuthState: (s) => set(s),
   setActiveView: (v) => set({ activeView: v, mobileSidebarOpen: false }),
@@ -493,6 +499,8 @@ export const useStore = create<AppState>((set, get) => ({
   },
   dismissToast: (id) =>
     set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
+  setAudioQueue: (items, index) => set({ audioQueue: items, audioIndex: index }),
+  clearAudioQueue: () => set({ audioQueue: [], audioIndex: -1 }),
 }));
 
 if (typeof window !== 'undefined' && window.matchMedia) {

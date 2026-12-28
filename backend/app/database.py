@@ -188,6 +188,27 @@ def init_db(db_path: Path | None = None) -> None:
                 revoked INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id);
+
+            CREATE TABLE IF NOT EXISTS file_revisions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                path TEXT NOT NULL,
+                stored_name TEXT NOT NULL,
+                size INTEGER NOT NULL DEFAULT 0,
+                username TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_file_revisions_path ON file_revisions(path);
+
+            CREATE TABLE IF NOT EXISTS file_tags (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                path TEXT NOT NULL,
+                tag TEXT NOT NULL,
+                color TEXT NOT NULL DEFAULT '#0E7490',
+                created_at TEXT NOT NULL,
+                UNIQUE(path, tag)
+            );
+            CREATE INDEX IF NOT EXISTS idx_file_tags_path ON file_tags(path);
+            CREATE INDEX IF NOT EXISTS idx_file_tags_tag ON file_tags(tag);
             """
         )
 
@@ -228,6 +249,8 @@ def init_db(db_path: Path | None = None) -> None:
         }
         if "owner_id" not in backup_cols:
             conn.execute("ALTER TABLE backup_jobs ADD COLUMN owner_id INTEGER")
+        if "dest_node_id" not in backup_cols:
+            conn.execute("ALTER TABLE backup_jobs ADD COLUMN dest_node_id INTEGER")
 
         existing_cols = {
             row["name"]

@@ -71,6 +71,8 @@ class Settings:
     elevation_cookie_name: str = "kova_elevated"
     elevation_required: bool = True
     elevation_ttl_minutes: int = 15
+    docker_enabled: bool = False
+    docker_socket: str = "/var/run/docker.sock"
     kova_mode: str = "server"
     agent_token: str = ""
 
@@ -89,6 +91,10 @@ class Settings:
     @property
     def upload_tmp_dir(self) -> Path:
         return self.data_dir / "upload_tmp"
+
+    @property
+    def revisions_dir(self) -> Path:
+        return self.data_dir / "revisions"
 
     @property
     def max_edit_file_bytes(self) -> int:
@@ -168,6 +174,8 @@ def get_settings() -> Settings:
         upload_tmp_ttl_hours=max(1, int(os.environ.get("UPLOAD_TMP_TTL_HOURS", "24"))),
         elevation_required=_parse_bool(os.environ.get("ELEVATION_REQUIRED"), True),
         elevation_ttl_minutes=max(1, min(120, int(os.environ.get("ELEVATION_TTL_MINUTES", "15")))),
+        docker_enabled=_parse_bool(os.environ.get("DOCKER_ENABLED"), False),
+        docker_socket=os.environ.get("DOCKER_SOCKET", "/var/run/docker.sock").strip() or "/var/run/docker.sock",
         kova_mode="agent" if os.environ.get("KOVA_MODE", "server").strip().lower() == "agent" else "server",
         agent_token=os.environ.get("AGENT_TOKEN", "").strip(),
     )

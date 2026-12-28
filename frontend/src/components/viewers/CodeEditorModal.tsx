@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import CodeMirror from '@uiw/react-codemirror';
 import type { Extension } from '@codemirror/state';
-import { AlertTriangle, CheckCircle2, Code2, Columns2, Eye, Save, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Code2, Columns2, Eye, History, RotateCcw, Save, Sparkles, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { useI18n } from '../../i18n';
 import { useStore } from '../../store/useStore';
-import type { FileItem } from '../../types';
+import type { FileItem, FileRevision } from '../../types';
 import { isMarkdownFile, renderMarkdownToSafeHtml, validateStructuredText } from '../../utils/editorHelpers';
 import { formatBytes, getExtension } from '../../utils/format';
 import { ConfirmModal } from '../modals/ConfirmModal';
@@ -77,7 +77,40 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({ item, onClose,
   const [error, setError] = useState<string | null>(null);
   const [confirmClose, setConfirmClose] = useState(false);
   const [mdMode, setMdMode] = useState<'code' | 'split' | 'preview'>('code');
+  const [showHistory, setShowHistory] = useState(false);
+  const [revisions, setRevisions] = useState<FileRevision[]>([]);
+  const [loadingRevs, setLoadingRevs] = useState(false);
   const { darkMode, addToast } = useStore();
+
+  const toggleHistory = async () => {
+    const next = !showHistory;
+    setShowHistory(next);
+    if (next) {
+      setLoadingRevs(true);
+      try {
+        const res = await api.listRevisions(item.path);
+        setRevisions(res.revisions);
+      } catch {
+        setRevisions([]);
+      } finally {
+        setLoadingRevs(false);
+      }
+    }
+  };
+
+  const handleRestoreRevision = async (revId: number) => {
+    try {
+      const res = await api.restoreRevision(revId);
+      setContent(res.content);
+      setOriginal(res.content);
+      addToast(t('Revisión restaurada'), 'success');
+      const r2 = await api.listRevisions(item.path);
+      setRevisions(r2.revisions);
+      if (onSaved) onSaved();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t('Error en la operación'), 'error');
+    }
+  };
 
   const dirty = content !== original;
   const isMd = isMarkdownFile(item.name);
@@ -254,6 +287,17 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({ item, onClose,
             {!readOnly && (
               <button
                 type="button"
+                onClick={() => void toggleHistory()}
+                title={t('Historial de revisiones')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[12px] ${showHistory ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}`}
+              >
+                <History className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{t('Historial')}</span>
+              </button>
+            )}
+            {!readOnly && (
+              <button
+                type="button"
                 onClick={() => void handleSave()}
                 disabled={!dirty || saving}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--primary)] hover:bg-[var(--primary-hover)] disabled:opacity-40 text-white text-[12.5px] font-medium"
@@ -272,7 +316,8 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({ item, onClose,
           </div>
         </div>
 
-        <div className="flex-1 overflow-auto">
+        <div className="flex-1 overflow-auto flex">
+          <div className="flex-1 overflow-auto min-w-0">
           {loading ? (
             <div className="h-full flex items-center justify-center text-[13.5px] text-[var(--text-secondary)]">
               {t('Cargando archivo...')}
@@ -338,6 +383,36 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({ item, onClose,
                 />
               </div>
             </div>
+          )}
+          </div>
+          {showHistory && (
+            <aside className="w-64 shrink-0 border-l border-[var(--border-subtle)] bg-[var(--bg-sidebar)] overflow-y-auto p-3 space-y-2">
+              <p className="text-[12px] font-semibold text-[var(--text-primary)]">{t('Historial de revisiones')}</p>
+              {loadingRevs ? (
+                <p className="text-[12px] text-[var(--text-secondary)]">{t('Cargando...')}</p>
+              ) : revisions.length === 0 ? (
+                <p className="text-[12px] text-[var(--text-secondary)]">{t('Sin revisiones anteriores.')}</p>
+              ) : (
+                revisions.map((rev) => (
+                  <div key={rev.id} className="p-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1">
+                    <p className="text-[11px] font-mono text-[var(--text-primary)]">
+                      {rev.created_at.slice(0, 19).replace('T', ' ')}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      {rev.username || '—'} · {formatBytes(rev.size)}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void handleRestoreRevision(rev.id)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[var(--bg-active)] text-[var(--accent)] text-[11px] font-medium hover:opacity-90"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      {t('Restaurar')}
+                    </button>
+                  </div>
+                ))
+              )}
+            </aside>
           )}
         </div>
       </div>

@@ -1,20 +1,28 @@
 from __future__ import annotations
 
+import json
+import os
 import platform
 import re
+import shutil
 import socket
+import subprocess
+import tempfile
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
 import psutil
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 from ..config import get_app_version, get_settings
 from ..database import get_db, rows_to_dicts, utc_now_iso
-from ..security import require_auth, require_write
+from ..security import require_admin, require_auth, require_write
 from ..utils import build_access_urls, get_local_ips, get_system_mounts
 
 router = APIRouter(prefix="/api", tags=["system"])
@@ -67,6 +75,81 @@ def _is_restricted_user(user: dict) -> list[Path] | None:
     if not raw_paths:
         return None
     return [Path(p).resolve(strict=False) for p in raw_paths]
+
+
+@router.get("/system/export-db")
+def export_database(_admin: dict = Depends(require_admin)) -> FileResponse:
+    fd, tmp_path = tempfile.mkstemp(prefix="kova-export-", suffix=".db")
+    os.close(fd)
+    try:
+        os.unlink(tmp_path)
+    except OSError:
+        pass
+    with get_db() as conn:
+        escaped = tmp_path.replace("'", "''")
+        conn.execute(f"VACUUM INTO '{escaped}'")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
+
+    def _cleanup() -> None:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+
+    return FileResponse(
+        path=tmp_path,
+        media_type="application/octet-stream",
+        filename=f"kova-config-{stamp}.db",
+        background=BackgroundTask(_cleanup),
+    )
+
+
+@router.get("/system/smart")
+def system_smart(_user: dict = Depends(require_auth)) -> dict:
+    smartctl = shutil.which("smartctl")
+    if not smartctl:
+        return {"available": False, "disks": []}
+    try:
+        scan = subprocess.run(
+            [smartctl, "--scan", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        scan_data = json.loads(scan.stdout or "{}")
+    except Exception:
+        return {"available": True, "disks": []}
+
+    disks = []
+    for dev in scan_data.get("devices") or []:
+        dev_name = str(dev.get("name") or "").strip()
+        if not dev_name:
+            continue
+        try:
+            info = subprocess.run(
+                [smartctl, "-i", "-H", "-A", "--json", dev_name],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            data = json.loads(info.stdout or "{}")
+        except Exception:
+            continue
+        passed_raw = (data.get("smart_status") or {}).get("passed")
+        temp_raw = (data.get("temperature") or {}).get("current")
+        poh_raw = (data.get("power_on_time") or {}).get("hours")
+        disks.append(
+            {
+                "device": dev_name,
+                "model": data.get("model_name") or data.get("device", {}).get("name") or dev_name,
+                "passed": bool(passed_raw) if passed_raw is not None else None,
+                "temperature": int(temp_raw) if isinstance(temp_raw, (int, float)) else None,
+                "power_on_hours": int(poh_raw) if isinstance(poh_raw, (int, float)) else None,
+            }
+        )
+    return {"available": True, "disks": disks}
 
 
 @router.get("/system/metrics")
@@ -155,6 +238,7 @@ def system_info(user: dict = Depends(require_auth)) -> dict:
         "auth_enabled": settings.auth_enabled,
         "terminal_enabled": settings.terminal_enabled,
         "webdav_enabled": settings.webdav_enabled,
+        "docker_enabled": settings.docker_enabled,
         "max_edit_file_mb": settings.max_edit_file_mb,
         "local_ips": local_ips,
         "public_urls": settings.public_urls,

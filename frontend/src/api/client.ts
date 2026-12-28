@@ -7,8 +7,10 @@ import type {
   Bookmark,
   Breadcrumb,
   DiskUsageResponse,
+  DockerContainer,
   DriveInfo,
   FileItem,
+  FileRevision,
   LocationInfo,
   MediaProbeResponse,
   NodeRecord,
@@ -18,6 +20,7 @@ import type {
   SearchFilters,
   SessionRecord,
   ShareRecord,
+  SmartStatus,
   SmbShareRecord,
   SortField,
   SortOrder,
@@ -161,6 +164,32 @@ export const api = {
 
   systemInfo: () => request<SystemInfo>('/api/system/info'),
   systemMetrics: () => request<SystemMetrics>('/api/system/metrics'),
+  systemSmart: () => request<SmartStatus>('/api/system/smart'),
+  exportDbUrl: () => '/api/system/export-db',
+  dockerContainers: () => request<{ containers: DockerContainer[] }>('/api/docker/containers'),
+  dockerLogs: (id: string, tail = 120) =>
+    request<{ id: string; logs: string }>(`/api/docker/containers/${encodeURIComponent(id)}/logs?tail=${tail}`),
+  dockerAction: (id: string, action: 'start' | 'stop' | 'restart') =>
+    request<{ ok: boolean; id: string; action: string }>(`/api/docker/containers/${encodeURIComponent(id)}/${action}`, {
+      method: 'POST',
+    }),
+  listTags: () => request<{ tags: { tag: string; color: string; count: number }[] }>('/api/tags'),
+  getPathTags: (path: string) =>
+    request<{ tags: { tag: string; color: string; created_at: string }[] }>(
+      `/api/tags/path?path=${encodeURIComponent(path)}`
+    ),
+  assignTag: (path: string, tag: string, color: string) =>
+    request<{ ok: boolean; path: string; tag: string; color: string }>('/api/tags/assign', {
+      method: 'POST',
+      body: JSON.stringify({ path, tag, color }),
+    }),
+  removeTag: (path: string, tag: string) =>
+    request<{ ok: boolean }>('/api/tags/assign', {
+      method: 'DELETE',
+      body: JSON.stringify({ path, tag }),
+    }),
+  listTaggedFiles: (tag: string) =>
+    request<{ tag: string; items: FileItem[] }>(`/api/tags/files?tag=${encodeURIComponent(tag)}`),
   checkUpdate: (force = false) =>
     request<UpdateCheckResult>(`/api/system/check-update${force ? '?force=true' : ''}`),
   drives: () => request<{ drives: DriveInfo[] }>('/api/system/drives'),
@@ -276,6 +305,16 @@ export const api = {
     request<{ ok: boolean; item: FileItem }>('/api/fs/content', {
       method: 'PUT',
       body: JSON.stringify({ path, content }),
+    }),
+  listRevisions: (path: string) =>
+    request<{ revisions: FileRevision[] }>(`/api/fs/revisions?path=${encodeURIComponent(path)}`),
+  getRevision: (revId: number) =>
+    request<{ id: number; path: string; size: number; username: string; created_at: string; content: string }>(
+      `/api/fs/revisions/${revId}`
+    ),
+  restoreRevision: (revId: number) =>
+    request<{ ok: boolean; item: FileItem; content: string }>(`/api/fs/revisions/${revId}/restore`, {
+      method: 'POST',
     }),
   compress: (paths: string[], destination_name: string, format: 'zip' | 'tar.gz' = 'zip') =>
     request<{ ok: boolean; task_id: string; output_path: string }>('/api/fs/compress', {
@@ -690,6 +729,7 @@ export const api = {
     source_path: string;
     destination_path: string;
     schedule: 'daily' | 'weekly';
+    dest_node_id?: number | null;
   }) =>
     request<{ ok: boolean; job: BackupJobRecord }>('/api/backups', {
       method: 'POST',

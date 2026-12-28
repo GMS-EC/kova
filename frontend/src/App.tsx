@@ -16,7 +16,8 @@ import { ElevateModal } from './components/modals/ElevateModal';
 import { InputModal } from './components/modals/InputModal';
 import { MoveCopyTreeModal } from './components/modals/MoveCopyTreeModal';
 import { PropertiesChmodModal } from './components/modals/PropertiesChmodModal';
-import { SettingsModal } from './components/modals/SettingsModal';
+import { TagFileModal } from './components/modals/TagFileModal';
+import { AudioMiniPlayer } from './components/viewers/AudioMiniPlayer';
 import { AuthScreen } from './components/views/AuthScreen';
 import { ErrorPage } from './components/views/ErrorPage';
 import { PublicSharePage } from './components/views/PublicSharePage';
@@ -56,6 +57,12 @@ const DuplicatesView = lazy(() =>
 );
 const MonitorView = lazy(() =>
   import('./components/views/MonitorView').then((m) => ({ default: m.MonitorView }))
+);
+const DockerView = lazy(() =>
+  import('./components/views/DockerView').then((m) => ({ default: m.DockerView }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/modals/SettingsModal').then((m) => ({ default: m.SettingsModal }))
 );
 const ArchiveBrowserModal = lazy(() =>
   import('./components/modals/ArchiveBrowserModal').then((m) => ({ default: m.ArchiveBrowserModal }))
@@ -119,6 +126,7 @@ function MainApp() {
     toasts,
     setAuthState,
     setActiveView,
+    setAudioQueue,
     loadBootstrap,
     navigateTo,
     refreshDir,
@@ -165,6 +173,7 @@ function MainApp() {
   const [confirmDelete, setConfirmDelete] = useState<string[] | null>(null);
   const [moveCopyModal, setMoveCopyModal] = useState<{ mode: 'move' | 'copy'; paths: string[] } | null>(null);
   const [propertiesItem, setPropertiesItem] = useState<FileItem | null>(null);
+  const [tagItem, setTagItem] = useState<FileItem | null>(null);
   const [shareItem, setShareItem] = useState<FileItem | null>(null);
 
   const [editorItem, setEditorItem] = useState<FileItem | null>(null);
@@ -411,7 +420,13 @@ function MainApp() {
       return;
     }
     if (isAudioFile(item.name)) {
-      setMediaViewer({ item, kind: 'audio' });
+      const audioList = displayedItems.filter((f) => !f.is_dir && isAudioFile(f.name));
+      const idx = audioList.findIndex((f) => f.path === item.path);
+      if (audioList.length > 0 && idx >= 0) {
+        setAudioQueue(audioList, idx);
+      } else {
+        setAudioQueue([item], 0);
+      }
       return;
     }
     if (isPdfFile(item.name)) {
@@ -752,6 +767,7 @@ function MainApp() {
           />
         )}
         {activeView === 'monitor' && <MonitorView />}
+        {activeView === 'docker' && <DockerView />}
         </Suspense>
         {activeView === 'explorer' && (
           <>
@@ -944,6 +960,7 @@ function MainApp() {
             addToast(ok ? t('Ruta copiada') : t('No se pudo copiar'), ok ? 'success' : 'error')
           );
         }}
+        onTags={(item) => setTagItem(item)}
         onProperties={(item) => setPropertiesItem(item)}
         onDelete={(item) => setConfirmDelete([item.path])}
         onNewFile={() => setInputModal({ kind: 'new-file' })}
@@ -957,9 +974,18 @@ function MainApp() {
 
       {showAddLocation && <AddLocationModal onClose={() => setShowAddLocation(false)} />}
       {showSettings && (
-        <SettingsModal
-          onClose={() => setShowSettings(false)}
-          onLoggedOut={() => setAuthState({ authenticated: false, user: null })}
+        <Suspense fallback={null}>
+          <SettingsModal
+            onClose={() => setShowSettings(false)}
+            onLoggedOut={() => setAuthState({ authenticated: false, user: null })}
+          />
+        </Suspense>
+      )}
+      {tagItem && (
+        <TagFileModal
+          item={tagItem}
+          onChanged={() => window.dispatchEvent(new Event('kova:tags-changed'))}
+          onClose={() => setTagItem(null)}
         />
       )}
 
@@ -1232,6 +1258,7 @@ function MainApp() {
       </Suspense>
 
       <TransferWidget />
+      <AudioMiniPlayer />
 
       <div className="fixed top-4 right-4 z-[60] flex flex-col gap-2 pointer-events-none">
         {toasts.map((t) => (
