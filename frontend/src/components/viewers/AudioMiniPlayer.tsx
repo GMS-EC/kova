@@ -11,7 +11,7 @@ function formatTime(sec: number): string {
 }
 
 export const AudioMiniPlayer: React.FC = () => {
-  const { audioQueue, audioIndex, setAudioQueue, clearAudioQueue } = useStore();
+  const { audioQueue, audioIndex, audioNodeId, setAudioQueue, clearAudioQueue } = useStore();
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -31,13 +31,13 @@ export const AudioMiniPlayer: React.FC = () => {
   const prev = () => {
     if (audioQueue.length === 0) return;
     const nextIdx = (audioIndex - 1 + audioQueue.length) % audioQueue.length;
-    setAudioQueue(audioQueue, nextIdx);
+    setAudioQueue(audioQueue, nextIdx, audioNodeId);
   };
 
   const next = () => {
     if (audioQueue.length === 0) return;
     const nextIdx = (audioIndex + 1) % audioQueue.length;
-    setAudioQueue(audioQueue, nextIdx);
+    setAudioQueue(audioQueue, nextIdx, audioNodeId);
   };
 
   const togglePlay = () => {
@@ -55,7 +55,7 @@ export const AudioMiniPlayer: React.FC = () => {
     <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[min(94vw,520px)] px-3.5 py-2.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-menu)] menu-shadow flex items-center gap-3">
       <audio
         ref={audioRef}
-        src={api.downloadUrl(track.path, true)}
+        src={api.downloadUrl(track.path, true, audioNodeId)}
         onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
         onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
         onEnded={next}

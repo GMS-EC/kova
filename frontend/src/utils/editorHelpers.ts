@@ -56,7 +56,7 @@ export function validateStructuredText(
         };
       }
 
-      // Comprobación simple de comillas sin cerrar (ignorando comentarios fuera de comillas)
+      // Verifica comillas sin cerrar
       let inSingle = false;
       let inDouble = false;
       let escaped = false;
@@ -104,13 +104,10 @@ function escapeHtml(text: string): string {
 
 function formatInlineMarkdown(escapedLine: string): string {
   let out = escapedLine;
-  // Código inline
   out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
-  // Enlaces seguros http(s)://
   out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label: string, url: string) => {
     return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
   });
-  // Negrita y cursiva
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   out = out.replace(/__([^_]+)__/g, '<strong>$1</strong>');
   out = out.replace(/\*([^*]+)\*/g, '<em>$1</em>');

@@ -19,7 +19,7 @@ from ..security import _load_user_record, get_allowed_roots, require_auth, requi
 from ..utils import unique_destination_path, validate_outbound_url
 from .nodes import get_active_node
 
-logger = logging.getLogger("arka")
+logger = logging.getLogger("kova")
 
 router = APIRouter(tags=["backups-notifications"])
 

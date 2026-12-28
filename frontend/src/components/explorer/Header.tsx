@@ -32,8 +32,6 @@ export const Header: React.FC<HeaderProps> = ({
   const {
     breadcrumbs,
     currentPath,
-    systemInfo,
-    selectedPaths,
     searchQuery,
     user,
     elevationRequired,
@@ -45,7 +43,6 @@ export const Header: React.FC<HeaderProps> = ({
     setMobileSidebarOpen,
     navigateTo,
     refreshDir,
-    clearSelection,
     addToast,
   } = useStore();
   const [remainingMin, setRemainingMin] = useState<number>(0);

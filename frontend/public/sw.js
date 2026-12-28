@@ -29,7 +29,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first para HTML/navegación para no servir versiones antiguas tras actualizar Docker
+  // Network-first para HTML
   if (
     event.request.mode === 'navigate' ||
     url.pathname === '/' ||
@@ -49,7 +49,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first con revalidación en segundo plano para assets estáticos
+  // Cache-first con revalidación para estáticos
   event.respondWith(
     caches.match(event.request).then((cached) => {
       const network = fetch(event.request)

@@ -35,7 +35,7 @@ def _docker_client(socket_path: str) -> httpx.AsyncClient:
 
 
 def _strip_docker_log_headers(raw: bytes) -> str:
-    # Docker multiplexed stream añade cabecera de 8 bytes por frame cuando tty=false
+    # Quita cabecera de 8 bytes del stream multiplexado de Docker
     out = bytearray()
     i = 0
     n = len(raw)

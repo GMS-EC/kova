@@ -413,8 +413,13 @@ export const api = {
     request<{ path: string; folders: { name: string; path: string }[] }>(
       `/api/fs/tree?path=${encodeURIComponent(path)}`
     ),
-  downloadUrl: (path: string, inline = false) =>
-    appendNodeParam(`/api/fs/download?path=${encodeURIComponent(path)}&inline=${inline}`),
+  downloadUrl: (path: string, inline = false, nodeIdOverride?: number | null) => {
+    const base = `/api/fs/download?path=${encodeURIComponent(path)}&inline=${inline}`;
+    if (nodeIdOverride !== undefined) {
+      return nodeIdOverride !== null ? `${base}&node=${nodeIdOverride}` : base;
+    }
+    return appendNodeParam(base);
+  },
   thumbnailUrl: (path: string) =>
     appendNodeParam(`/api/fs/thumbnail?path=${encodeURIComponent(path)}`),
 

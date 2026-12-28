@@ -134,6 +134,7 @@ interface AppState {
   toasts: ToastMessage[];
   audioQueue: FileItem[];
   audioIndex: number;
+  audioNodeId: number | null;
 
   setAuthState: (
     s: Partial<
@@ -180,7 +181,7 @@ interface AppState {
 
   addToast: (text: string, kind?: ToastMessage['kind'], action?: ToastMessage['action']) => void;
   dismissToast: (id: string) => void;
-  setAudioQueue: (items: FileItem[], index: number) => void;
+  setAudioQueue: (items: FileItem[], index: number, nodeId?: number | null) => void;
   clearAudioQueue: () => void;
 }
 
@@ -227,6 +228,7 @@ export const useStore = create<AppState>((set, get) => ({
   toasts: [],
   audioQueue: [],
   audioIndex: -1,
+  audioNodeId: null,
 
   setAuthState: (s) => set(s),
   setActiveView: (v) => set({ activeView: v, mobileSidebarOpen: false }),
@@ -499,8 +501,13 @@ export const useStore = create<AppState>((set, get) => ({
   },
   dismissToast: (id) =>
     set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
-  setAudioQueue: (items, index) => set({ audioQueue: items, audioIndex: index }),
-  clearAudioQueue: () => set({ audioQueue: [], audioIndex: -1 }),
+  setAudioQueue: (items, index, nodeId) =>
+    set((state) => ({
+      audioQueue: items,
+      audioIndex: index,
+      audioNodeId: nodeId !== undefined ? nodeId : state.activeNodeId,
+    })),
+  clearAudioQueue: () => set({ audioQueue: [], audioIndex: -1, audioNodeId: null }),
 }));
 
 if (typeof window !== 'undefined' && window.matchMedia) {

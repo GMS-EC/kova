@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 
 import bcrypt
 import jwt
-from fastapi import Depends, HTTPException, Request, WebSocket, status
+from fastapi import Depends, HTTPException, Request, Response, WebSocket, status
 
 from .config import get_settings
 from .database import get_db
@@ -453,6 +453,32 @@ PROTECTED_SYSTEM_PREFIXES = (
     "/sys",
     "/proc",
 )
+
+
+def set_session_cookie(response: Response, token: str) -> None:
+    settings = get_settings()
+    response.set_cookie(
+        key=settings.cookie_name,
+        value=token,
+        max_age=settings.session_hours * 3600,
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+        path="/",
+    )
+
+
+def set_elevation_cookie(response: Response, token: str) -> None:
+    settings = get_settings()
+    response.set_cookie(
+        key=settings.elevation_cookie_name,
+        value=token,
+        max_age=settings.elevation_ttl_minutes * 60,
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+        path="/",
+    )
 
 
 def create_elevation_token(user_id: int, token_version: int = 0) -> tuple[str, int]:

@@ -673,17 +673,7 @@ async def proxy_http_to_node(request: Request, node_id: int, user: dict) -> Resp
         val = request.headers.get(name)
         if val:
             headers[name] = val
-    headers["X-Kova-Agent-Token"] = node["token"]
-    headers["X-Kova-Forwarded-Role"] = str(user.get("role") or "viewer")
-    headers["X-Kova-Forwarded-User"] = str(user.get("username") or "agent")
-    if user.get("role") != "admin":
-        fwd_paths = list(user.get("allowed_paths") or [])
-        if not fwd_paths and user.get("home_root"):
-            fwd_paths = [str(user["home_root"])]
-        if fwd_paths:
-            headers["X-Kova-Forwarded-Paths"] = json.dumps(fwd_paths)
-    if get_elevation_expiry(request, user) is not None:
-        headers["X-Kova-Forwarded-Elevated"] = "1"
+    headers.update(_agent_headers(node, user, get_elevation_expiry(request, user) is not None))
 
     client = _get_proxy_client()
     try:
@@ -735,17 +725,7 @@ async def proxy_websocket_to_node(websocket: WebSocket, node_id: int, user: dict
         upstream_url = f"{upstream_url}?{qs}"
 
     await websocket.accept()
-    upstream_headers = {
-        "X-Kova-Agent-Token": node["token"],
-        "X-Kova-Forwarded-Role": str(user.get("role") or "viewer"),
-        "X-Kova-Forwarded-User": str(user.get("username") or "agent"),
-    }
-    if user.get("role") != "admin":
-        fwd_paths = list(user.get("allowed_paths") or [])
-        if not fwd_paths and user.get("home_root"):
-            fwd_paths = [str(user["home_root"])]
-        if fwd_paths:
-            upstream_headers["X-Kova-Forwarded-Paths"] = json.dumps(fwd_paths)
+    upstream_headers = _agent_headers(node, user, False)
 
     try:
         async with websockets.connect(

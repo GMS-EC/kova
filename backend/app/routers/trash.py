@@ -173,7 +173,7 @@ def _is_trash_item_allowed(original_path: str, allowed_roots: list[Path]) -> boo
 
 
 def _is_safe_trash_storage_path(trash_path: Path) -> bool:
-    """Verify a DB-stored trash_path resides inside DATA_DIR/trash or a .arka_trash folder."""
+    """Valida que trash_path esté dentro de DATA_DIR/trash o .arka_trash."""
     try:
         resolved = trash_path.resolve(strict=False)
     except OSError:

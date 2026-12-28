@@ -25,6 +25,8 @@ from ..security import (
     require_auth,
     revoke_other_sessions,
     revoke_user_session,
+    set_elevation_cookie as _set_elevation_cookie,
+    set_session_cookie as _set_session_cookie,
     verify_password,
 )
 from ..totp import build_otpauth_uri, generate_recovery_codes, generate_totp_secret, verify_totp_code
@@ -51,32 +53,6 @@ class ChangePasswordRequest(BaseModel):
 class ElevateRequest(BaseModel):
     password: str = Field(..., min_length=1, max_length=256)
     totp_code: str | None = Field(default=None, max_length=16)
-
-
-def _set_elevation_cookie(response: Response, token: str) -> None:
-    settings = get_settings()
-    response.set_cookie(
-        key=settings.elevation_cookie_name,
-        value=token,
-        max_age=settings.elevation_ttl_minutes * 60,
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
-        path="/",
-    )
-
-
-def _set_session_cookie(response: Response, token: str) -> None:
-    settings = get_settings()
-    response.set_cookie(
-        key=settings.cookie_name,
-        value=token,
-        max_age=settings.session_hours * 3600,
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
-        path="/",
-    )
 
 
 def _user_count() -> int:

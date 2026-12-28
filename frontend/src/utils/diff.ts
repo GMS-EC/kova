@@ -22,7 +22,7 @@ export function computeLineDiff(leftText: string, rightText: string): DiffResult
   const n = a.length;
   const m = b.length;
 
-  // Para evitar consumo excesivo de memoria en archivos enormes, recortamos prefijo/sufijo común primero
+  // Recorta prefijo y sufijo común
   let start = 0;
   while (start < n && start < m && a[start] === b[start]) start += 1;
 

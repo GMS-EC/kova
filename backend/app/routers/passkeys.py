@@ -21,6 +21,8 @@ from ..security import (
     record_login_failure,
     require_admin,
     require_auth,
+    set_elevation_cookie as _set_elevation_cookie,
+    set_session_cookie as _set_session_cookie,
 )
 
 router = APIRouter(prefix="/api/auth/passkeys", tags=["passkeys"])
@@ -116,32 +118,6 @@ def _resolve_rp_and_origin(request: Request) -> tuple[str, str]:
     scheme = request.url.scheme or "http"
     hostname = req_host.split(":")[0] or "localhost"
     return hostname, f"{scheme}://{req_host}"
-
-
-def _set_session_cookie(response: Response, token: str) -> None:
-    settings = get_settings()
-    response.set_cookie(
-        key=settings.cookie_name,
-        value=token,
-        max_age=settings.session_hours * 3600,
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
-        path="/",
-    )
-
-
-def _set_elevation_cookie(response: Response, token: str) -> None:
-    settings = get_settings()
-    response.set_cookie(
-        key=settings.elevation_cookie_name,
-        value=token,
-        max_age=settings.elevation_ttl_minutes * 60,
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
-        path="/",
-    )
 
 
 def _import_webauthn():
