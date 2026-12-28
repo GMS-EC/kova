@@ -16,6 +16,7 @@ from ..database import log_audit
 from ..security import (
     get_allowed_roots,
     require_auth,
+    require_elevation_if_needed,
     require_write,
     resolve_safe_path,
     validate_entry_name,
@@ -66,7 +67,7 @@ def cleanup_stale_uploads(max_age_hours: int = 24) -> int:
 
 
 @router.post("/init")
-def init_upload(payload: UploadInitRequest, user: dict = Depends(require_write)) -> dict:
+def init_upload(payload: UploadInitRequest, request: Request, user: dict = Depends(require_write)) -> dict:
     settings = get_settings()
     if settings.max_upload_bytes > 0 and payload.total_size > settings.max_upload_bytes:
         raise HTTPException(
@@ -84,6 +85,7 @@ def init_upload(payload: UploadInitRequest, user: dict = Depends(require_write))
     else:
         safe_name = validate_entry_name(payload.filename)
         target = resolve_safe_path(str(dest_dir / safe_name), allowed_roots)
+    require_elevation_if_needed(request, user, paths=[target])
 
     upload_id = uuid4().hex
     sdir = _session_dir(upload_id)

@@ -180,7 +180,7 @@ def test_security_headers_and_null_origin_blocked(tmp_path: Path, monkeypatch: p
             "/api/fs/mkdir",
             json={"path": str(tmp_path / "root"), "name": "nope"},
             headers={"Origin": "null"},
-            cookies={"archivos_session": "dummy"},
+            cookies={"kova_session": "dummy"},
         )
         assert bad.status_code == 403
 
@@ -217,7 +217,7 @@ def test_jwt_revoked_on_logout_and_password_change(tmp_path: Path, monkeypatch: 
     with TestClient(app) as client:
         r = client.post("/api/auth/setup", json={"username": "admin", "password": "Password1!"})
         assert r.status_code == 200
-        old_token = client.cookies.get("archivos_session")
+        old_token = client.cookies.get("kova_session")
         assert old_token
 
         assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {old_token}"}).status_code == 200
@@ -226,7 +226,7 @@ def test_jwt_revoked_on_logout_and_password_change(tmp_path: Path, monkeypatch: 
         assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {old_token}"}).status_code == 401
 
         assert client.post("/api/auth/login", json={"username": "admin", "password": "Password1!"}).status_code == 200
-        before_pw = client.cookies.get("archivos_session")
+        before_pw = client.cookies.get("kova_session")
         assert before_pw
         cp = client.post(
             "/api/auth/change-password",
@@ -401,3 +401,380 @@ def test_internal_app_and_docker_mounts_excluded() -> None:
     assert _is_virtual_mount_path("/app") is True
     assert _is_virtual_mount_path("/etc/hosts") is True
     assert _is_virtual_mount_path("/host/DATA") is False
+
+
+def test_protected_system_paths_detection() -> None:
+    from app.security import is_protected_system_path
+
+    assert is_protected_system_path(Path("/etc/fstab")) is True
+    assert is_protected_system_path(Path("/host/etc/fstab")) is True
+    assert is_protected_system_path(Path("/host/var/lib/docker")) is True
+    assert is_protected_system_path(Path("/host/root/.bashrc")) is True
+    assert is_protected_system_path(Path("/host/home/marcus/doc.txt")) is False
+    assert is_protected_system_path(Path("/host/mnt/datos/video.mp4")) is False
+
+
+def test_chown_requires_admin_and_elevation_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+    from app.database import init_db
+    from app.main import app
+
+    root_dir = tmp_path / "root"
+    data_dir = tmp_path / "data"
+    root_dir.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    sample = root_dir / "sample.txt"
+    sample.write_text("hola", encoding="utf-8")
+
+    monkeypatch.setenv("ROOT_DIR", str(root_dir))
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("ELEVATION_REQUIRED", "true")
+    monkeypatch.setenv("JWT_SECRET", "test-secret-elevation-1234567890-abcdef")
+    init_db()
+
+    with TestClient(app) as admin_client:
+        res_setup = admin_client.post(
+            "/api/auth/setup",
+            json={"username": "admin", "password": "AdminPassword123!"},
+        )
+        assert res_setup.status_code == 200
+
+        st = admin_client.get("/api/auth/status").json()
+        assert st["elevation_required"] is True
+        assert st["elevated"] is False
+
+        # Sin elevar, chown devuelve 428
+        res_428 = admin_client.post("/api/fs/chown", json={"path": str(sample)})
+        assert res_428.status_code == 428
+        assert res_428.headers.get("x-kova-elevation-required") == "1"
+
+        # Contraseña incorrecta devuelve 401
+        bad_elev = admin_client.post("/api/auth/elevate", json={"password": "wrong"})
+        assert bad_elev.status_code == 401
+
+        # Contraseña correcta activa modo elevado
+        ok_elev = admin_client.post("/api/auth/elevate", json={"password": "AdminPassword123!"})
+        assert ok_elev.status_code == 200
+        assert ok_elev.json()["elevated"] is True
+        assert ok_elev.json()["elevated_until"] is not None
+
+        # Ya elevado, chown pasa la verificación de elevación (y falla con 400 por faltar owner/group)
+        res_400 = admin_client.post("/api/fs/chown", json={"path": str(sample)})
+        assert res_400.status_code == 400
+
+        # Revocar elevación vuelve a requerir 428
+        rev = admin_client.post("/api/auth/elevate/revoke")
+        assert rev.status_code == 200
+        assert rev.json()["elevated"] is False
+        assert admin_client.post("/api/fs/chown", json={"path": str(sample)}).status_code == 428
+
+        # Un usuario editor no puede ejecutar chown (403)
+        created = admin_client.post(
+            "/api/users",
+            json={
+                "username": "editor1",
+                "password": "EditorPassword123!",
+                "role": "editor",
+                "allowed_paths": [str(root_dir)],
+            },
+        )
+        assert created.status_code == 200
+
+        with TestClient(app) as editor_client:
+            login = editor_client.post(
+                "/api/auth/login",
+                json={"username": "editor1", "password": "EditorPassword123!"},
+            )
+            assert login.status_code == 200
+            denied = editor_client.post(
+                "/api/fs/chown",
+                json={"path": str(sample), "owner": "0"},
+            )
+            assert denied.status_code == 403
+
+
+def test_passkey_elevation_options_and_verify(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import base64
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from fastapi.testclient import TestClient
+    from app.database import get_db, init_db, utc_now_iso
+    from app.main import app
+
+    root_dir = tmp_path / "root"
+    data_dir = tmp_path / "data"
+    root_dir.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setenv("ROOT_DIR", str(root_dir))
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("ELEVATION_REQUIRED", "true")
+    monkeypatch.setenv("JWT_SECRET", "test-secret-pk-elevate-1234567890-abcdef")
+    init_db()
+
+    cred_id = base64.urlsafe_b64encode(b"fake-cred-id-123").rstrip(b"=").decode("ascii")
+    pub_key = base64.urlsafe_b64encode(b"fake-pub-key-123").rstrip(b"=").decode("ascii")
+
+    with TestClient(app) as client:
+        assert client.post("/api/auth/setup", json={"username": "admin", "password": "AdminPassword123!"}).status_code == 200
+
+        # Sin passkeys registradas devuelve 404
+        assert client.post("/api/auth/passkeys/elevate/options").status_code == 404
+
+        with get_db() as conn:
+            uid = conn.execute("SELECT id FROM users WHERE username = 'admin'").fetchone()["id"]
+            conn.execute(
+                """
+                INSERT INTO passkeys (user_id, credential_id, public_key, sign_count, name, transports, created_at)
+                VALUES (?, ?, ?, 0, 'YubiKey', '[]', ?)
+                """,
+                (uid, cred_id, pub_key, utc_now_iso()),
+            )
+
+        opts_res = client.post("/api/auth/passkeys/elevate/options")
+        assert opts_res.status_code == 200, opts_res.text
+        challenge_id = opts_res.json()["challenge_id"]
+        assert opts_res.json()["options"]["allowCredentials"]
+
+        with patch("webauthn.verify_authentication_response", return_value=SimpleNamespace(new_sign_count=1)):
+            verify_res = client.post(
+                "/api/auth/passkeys/elevate/verify",
+                json={"challenge_id": challenge_id, "credential": {"id": cred_id}},
+            )
+            assert verify_res.status_code == 200, verify_res.text
+            assert verify_res.json()["elevated"] is True
+            assert client.get("/api/auth/status").json()["elevated"] is True
+
+        # Editor no puede usar elevación por passkey
+        client.post(
+            "/api/users",
+            json={"username": "ed", "password": "EditorPassword123!", "role": "editor", "allowed_paths": [str(root_dir)]},
+        )
+        with TestClient(app) as ed_client:
+            assert ed_client.post("/api/auth/login", json={"username": "ed", "password": "EditorPassword123!"}).status_code == 200
+            assert ed_client.post("/api/auth/passkeys/elevate/options").status_code == 403
+
+
+def test_active_sessions_manager_and_remote_revoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+    from app.database import init_db
+    from app.main import app
+
+    root_dir = tmp_path / "root"
+    data_dir = tmp_path / "data"
+    root_dir.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setenv("ROOT_DIR", str(root_dir))
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("JWT_SECRET", "test-secret-sessions-1234567890-abcdef")
+    init_db()
+
+    with TestClient(app) as client_a:
+        assert client_a.post(
+            "/api/auth/setup",
+            json={"username": "admin", "password": "AdminPassword123!"},
+            headers={"User-Agent": "Browser-A"},
+        ).status_code == 200
+
+        with TestClient(app) as client_b:
+            assert client_b.post(
+                "/api/auth/login",
+                json={"username": "admin", "password": "AdminPassword123!"},
+                headers={"User-Agent": "Browser-B"},
+            ).status_code == 200
+
+            sessions_res = client_a.get("/api/auth/sessions")
+            assert sessions_res.status_code == 200
+            sessions = sessions_res.json()["sessions"]
+            assert len(sessions) == 2
+            current = [s for s in sessions if s["is_current"]]
+            other = [s for s in sessions if not s["is_current"]]
+            assert len(current) == 1 and len(other) == 1
+
+            # Revocar la sesión B desde A
+            rev = client_a.delete(f"/api/auth/sessions/{other[0]['id']}")
+            assert rev.status_code == 200
+
+            # B ya no puede acceder; A sigue autenticada
+            assert client_b.get("/api/auth/me").status_code == 401
+            assert client_a.get("/api/auth/me").status_code == 200
+
+
+def test_system_metrics_endpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    monkeypatch.setenv("ROOT_DIR", str(tmp_path / "root"))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("AUTH_ENABLED", "false")
+
+    with TestClient(app) as client:
+        res = client.get("/api/system/metrics")
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert "cpu_percent" in data
+        assert "memory" in data and data["memory"]["total"] > 0
+        assert "network" in data and "bytes_recv" in data["network"]
+        assert "uptime_seconds" in data and data["uptime_seconds"] >= 0
+
+
+def test_export_db_smart_and_docker_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from fastapi.testclient import TestClient
+    from app.database import init_db
+    from app.main import app
+
+    root_dir = tmp_path / "root"
+    data_dir = tmp_path / "data"
+    root_dir.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("ROOT_DIR", str(root_dir))
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("DOCKER_ENABLED", "false")
+    monkeypatch.setenv("JWT_SECRET", "test-secret-v11-extras-1234567890-abcdef")
+    init_db()
+
+    with TestClient(app) as client:
+        assert client.post("/api/auth/setup", json={"username": "admin", "password": "AdminPassword123!"}).status_code == 200
+
+        # Export DB exige modo elevado (428) y tras elevar devuelve un SQLite válido
+        assert client.get("/api/system/export-db").status_code == 428
+        assert client.post("/api/auth/elevate", json={"password": "AdminPassword123!"}).status_code == 200
+        exp = client.get("/api/system/export-db")
+        assert exp.status_code == 200, exp.text
+        assert exp.content.startswith(b"SQLite format 3\x00")
+
+        # SMART cuando smartctl no existe
+        with patch("app.routers.system.shutil.which", return_value=None):
+            sm_none = client.get("/api/system/smart")
+            assert sm_none.status_code == 200
+            assert sm_none.json() == {"available": False, "disks": []}
+
+        # SMART con mock de smartctl
+        def _fake_run(cmd, **_kwargs):
+            res = MagicMock()
+            if "--scan" in cmd:
+                res.stdout = json.dumps({"devices": [{"name": "/dev/sda"}]})
+            else:
+                res.stdout = json.dumps({
+                    "model_name": "Samsung SSD",
+                    "smart_status": {"passed": True},
+                    "temperature": {"current": 34},
+                    "power_on_time": {"hours": 1200},
+                })
+            return res
+
+        with patch("app.routers.system.shutil.which", return_value="/usr/sbin/smartctl"), patch(
+            "app.routers.system.subprocess.run", side_effect=_fake_run
+        ):
+            sm_ok = client.get("/api/system/smart")
+            assert sm_ok.status_code == 200
+            assert sm_ok.json()["available"] is True
+            assert sm_ok.json()["disks"][0]["model"] == "Samsung SSD"
+            assert sm_ok.json()["disks"][0]["passed"] is True
+
+        # Docker deshabilitado -> 503
+        assert client.get("/api/docker/containers").status_code == 503
+
+        # Docker habilitado con mock de httpx
+        monkeypatch.setenv("DOCKER_ENABLED", "true")
+        mock_resp = MagicMock()
+        mock_resp.raise_for_status = MagicMock()
+        mock_resp.json = MagicMock(return_value=[
+            {
+                "Id": "1234567890abcdef123456",
+                "Names": ["/kova"],
+                "Image": "marcusm99/kova:latest",
+                "State": "running",
+                "Status": "Up 2 hours",
+                "Ports": [{"PublicPort": 8909, "PrivatePort": 8909, "Type": "tcp"}],
+            }
+        ])
+        mock_client = MagicMock()
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        mock_client.get = AsyncMock(return_value=mock_resp)
+
+        with patch("app.routers.docker_ctl._docker_client", return_value=mock_client):
+            dc = client.get("/api/docker/containers")
+            assert dc.status_code == 200, dc.text
+            assert dc.json()["containers"][0]["name"] == "kova"
+
+        # Editor no puede exportar DB ni gestionar Docker
+        client.post(
+            "/api/users",
+            json={"username": "ed2", "password": "EditorPassword123!", "role": "editor", "allowed_paths": [str(root_dir)]},
+        )
+        # Etiqueta creada por admin fuera de una carpeta restringida no debe filtrarse al editor
+        outside_dir = tmp_path / "outside"
+        outside_dir.mkdir(parents=True, exist_ok=True)
+        secret_file = outside_dir / "secret.txt"
+        secret_file.write_text("secret", encoding="utf-8")
+        from app.database import get_db, utc_now_iso
+        with get_db() as conn:
+            conn.execute(
+                "INSERT INTO file_tags (path, tag, color, created_at) VALUES (?, ?, ?, ?)",
+                (str(secret_file), "PrivadaAdmin", "#DC2626", utc_now_iso()),
+            )
+        with TestClient(app) as ed_client:
+            assert ed_client.post("/api/auth/login", json={"username": "ed2", "password": "EditorPassword123!"}).status_code == 200
+            assert ed_client.get("/api/system/export-db").status_code == 403
+            assert ed_client.get("/api/docker/containers").status_code == 403
+            ed_tags = ed_client.get("/api/tags").json()["tags"]
+            assert all(t["tag"] != "PrivadaAdmin" for t in ed_tags)
+
+
+def test_elevation_enforced_on_system_write_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import patch
+    from fastapi.testclient import TestClient
+    from app.database import init_db
+    from app.main import app
+
+    root_dir = tmp_path / "root"
+    data_dir = tmp_path / "data"
+    root_dir.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
+
+    # Creamos una ruta que simule /host/etc dentro de root para probar el bloqueo 428 sin tocar el host real
+    fake_etc = root_dir / "host" / "etc"
+    fake_etc.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("ROOT_DIR", str(root_dir))
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("ELEVATION_REQUIRED", "true")
+    monkeypatch.setenv("JWT_SECRET", "test-secret-elev-endpoints-1234567890-abc")
+    init_db()
+
+    with TestClient(app) as client:
+        assert client.post("/api/auth/setup", json={"username": "admin", "password": "AdminPassword123!"}).status_code == 200
+
+        with patch("app.security.is_protected_system_path", return_value=True):
+            assert client.post(
+                "/api/fs/upload",
+                data={"destination": str(fake_etc)},
+                files={"file": ("test.conf", b"abc", "text/plain")},
+            ).status_code == 428
+            assert client.post(
+                "/api/fs/upload/init",
+                json={
+                    "destination": str(fake_etc),
+                    "filename": "big.conf",
+                    "total_size": 100,
+                    "total_chunks": 1,
+                    "chunk_size": 64 * 1024,
+                },
+            ).status_code == 428
+            assert client.post(
+                "/api/fs/symlink",
+                json={
+                    "parent_path": str(fake_etc),
+                    "name": "lnk",
+                    "target_path": str(root_dir),
+                },
+            ).status_code == 428

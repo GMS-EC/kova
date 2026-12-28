@@ -1,20 +1,28 @@
 from __future__ import annotations
 
+import json
+import os
 import platform
 import re
+import shutil
 import socket
+import subprocess
+import tempfile
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
 import psutil
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 from ..config import get_app_version, get_settings
 from ..database import get_db, rows_to_dicts, utc_now_iso
-from ..security import require_auth, require_write
+from ..security import require_admin, require_auth, require_elevation_if_needed, require_write
 from ..utils import build_access_urls, get_local_ips, get_system_mounts
 
 router = APIRouter(prefix="/api", tags=["system"])
@@ -69,6 +77,151 @@ def _is_restricted_user(user: dict) -> list[Path] | None:
     return [Path(p).resolve(strict=False) for p in raw_paths]
 
 
+@router.get("/system/export-db")
+def export_database(request: Request, admin: dict = Depends(require_admin)) -> FileResponse:
+    require_elevation_if_needed(request, admin, force=True)
+    fd, tmp_path = tempfile.mkstemp(prefix="kova-export-", suffix=".db")
+    os.close(fd)
+    try:
+        os.unlink(tmp_path)
+    except OSError:
+        pass
+    with get_db() as conn:
+        escaped = tmp_path.replace("'", "''")
+        conn.execute(f"VACUUM INTO '{escaped}'")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
+
+    def _cleanup() -> None:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+
+    return FileResponse(
+        path=tmp_path,
+        media_type="application/octet-stream",
+        filename=f"kova-config-{stamp}.db",
+        background=BackgroundTask(_cleanup),
+    )
+
+
+@router.get("/system/smart")
+def system_smart(_user: dict = Depends(require_auth)) -> dict:
+    smartctl = shutil.which("smartctl")
+    if not smartctl:
+        return {"available": False, "disks": []}
+    try:
+        scan = subprocess.run(
+            [smartctl, "--scan", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        scan_data = json.loads(scan.stdout or "{}")
+    except Exception:
+        return {"available": True, "disks": []}
+
+    disks = []
+    for dev in scan_data.get("devices") or []:
+        dev_name = str(dev.get("name") or "").strip()
+        if not dev_name:
+            continue
+        try:
+            info = subprocess.run(
+                [smartctl, "-i", "-H", "-A", "--json", dev_name],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            data = json.loads(info.stdout or "{}")
+        except Exception:
+            continue
+        passed_raw = (data.get("smart_status") or {}).get("passed")
+        temp_raw = (data.get("temperature") or {}).get("current")
+        poh_raw = (data.get("power_on_time") or {}).get("hours")
+        disks.append(
+            {
+                "device": dev_name,
+                "model": data.get("model_name") or data.get("device", {}).get("name") or dev_name,
+                "passed": bool(passed_raw) if passed_raw is not None else None,
+                "temperature": int(temp_raw) if isinstance(temp_raw, (int, float)) else None,
+                "power_on_hours": int(poh_raw) if isinstance(poh_raw, (int, float)) else None,
+            }
+        )
+    return {"available": True, "disks": disks}
+
+
+@router.get("/system/metrics")
+def system_metrics(_user: dict = Depends(require_auth)) -> dict:
+    cpu_percent = psutil.cpu_percent(interval=None)
+    cpu_per_core = psutil.cpu_percent(interval=None, percpu=True)
+    mem = psutil.virtual_memory()
+    swap = psutil.swap_memory()
+    net = psutil.net_io_counters()
+    disk_io = None
+    try:
+        dio = psutil.disk_io_counters()
+        if dio is not None:
+            disk_io = {
+                "read_bytes": int(dio.read_bytes),
+                "write_bytes": int(dio.write_bytes),
+            }
+    except Exception:
+        disk_io = None
+
+    try:
+        load_avg = [round(v, 2) for v in psutil.getloadavg()]
+    except (AttributeError, OSError):
+        load_avg = [0.0, 0.0, 0.0]
+
+    temps: list[dict] = []
+    if hasattr(psutil, "sensors_temperatures"):
+        try:
+            raw_temps = psutil.sensors_temperatures() or {}
+            for chip, entries in raw_temps.items():
+                for entry in entries:
+                    if entry.current is not None:
+                        temps.append(
+                            {
+                                "label": entry.label or chip,
+                                "current": round(float(entry.current), 1),
+                                "high": round(float(entry.high), 1) if entry.high else None,
+                            }
+                        )
+        except Exception:
+            temps = []
+
+    uptime_seconds = max(0, int(time.time() - psutil.boot_time()))
+    return {
+        "timestamp": time.time(),
+        "hostname": socket.gethostname(),
+        "uptime_seconds": uptime_seconds,
+        "cpu_percent": round(float(cpu_percent), 1),
+        "cpu_count": psutil.cpu_count(logical=True) or 1,
+        "cpu_per_core": [round(float(v), 1) for v in cpu_per_core],
+        "load_avg": load_avg,
+        "memory": {
+            "total": int(mem.total),
+            "used": int(mem.used),
+            "available": int(mem.available),
+            "percent": round(float(mem.percent), 1),
+        },
+        "swap": {
+            "total": int(swap.total),
+            "used": int(swap.used),
+            "percent": round(float(swap.percent), 1),
+        },
+        "network": {
+            "bytes_sent": int(net.bytes_sent) if net else 0,
+            "bytes_recv": int(net.bytes_recv) if net else 0,
+        },
+        "disk_io": disk_io,
+        "temperatures": temps[:8],
+    }
+
+
 @router.get("/system/info")
 def system_info(user: dict = Depends(require_auth)) -> dict:
     settings = get_settings()
@@ -86,6 +239,7 @@ def system_info(user: dict = Depends(require_auth)) -> dict:
         "auth_enabled": settings.auth_enabled,
         "terminal_enabled": settings.terminal_enabled,
         "webdav_enabled": settings.webdav_enabled,
+        "docker_enabled": settings.docker_enabled,
         "max_edit_file_mb": settings.max_edit_file_mb,
         "local_ips": local_ips,
         "public_urls": settings.public_urls,

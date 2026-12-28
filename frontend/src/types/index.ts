@@ -25,6 +25,16 @@ export interface PasskeyRecord {
   last_used_at: string | null;
 }
 
+export interface SessionRecord {
+  id: string;
+  user_agent: string;
+  ip: string;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  is_current: boolean;
+}
+
 export interface AuditLogRecord {
   id: number;
   timestamp: string;
@@ -51,6 +61,7 @@ export interface BackupJobRecord {
   enabled: number;
   last_run_at: string | null;
   last_status: string | null;
+  dest_node_id?: number | null;
   created_at: string;
 }
 
@@ -99,6 +110,10 @@ export interface AuthStatus {
   setup_required: boolean;
   authenticated: boolean;
   user: AuthUser | null;
+  elevation_required?: boolean;
+  elevated?: boolean;
+  elevated_until?: number | null;
+  elevation_ttl_minutes?: number;
 }
 
 export interface Bookmark {
@@ -144,6 +159,7 @@ export interface SystemInfo {
   auth_enabled: boolean;
   terminal_enabled?: boolean;
   webdav_enabled?: boolean;
+  docker_enabled?: boolean;
   max_edit_file_mb: number;
   local_ips: { interface: string; ip: string; kind: string }[];
   public_urls: string[];
@@ -282,10 +298,16 @@ export interface TransferItem {
   cancelFn?: () => void;
 }
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface ToastMessage {
   id: string;
   kind: 'info' | 'success' | 'error';
   text: string;
+  action?: ToastAction;
 }
 
 export interface ShareRecord {
@@ -358,7 +380,57 @@ export interface NodeTestResult {
   error?: string;
 }
 
-export type ActiveView = 'explorer' | 'trash' | 'shares' | 'disk-usage' | 'duplicates';
+export interface SystemMetrics {
+  timestamp: number;
+  hostname: string;
+  uptime_seconds: number;
+  cpu_percent: number;
+  cpu_count: number;
+  cpu_per_core: number[];
+  load_avg: number[];
+  memory: { total: number; used: number; available: number; percent: number };
+  swap: { total: number; used: number; percent: number };
+  network: { bytes_sent: number; bytes_recv: number };
+  disk_io: { read_bytes: number; write_bytes: number } | null;
+  temperatures: { label: string; current: number; high: number | null }[];
+}
+
+export interface FileRevision {
+  id: number;
+  size: number;
+  username: string;
+  created_at: string;
+}
+
+export interface TagSummary {
+  tag: string;
+  color: string;
+  count: number;
+}
+
+export interface SmartDisk {
+  device: string;
+  model: string;
+  passed: boolean | null;
+  temperature: number | null;
+  power_on_hours: number | null;
+}
+
+export interface SmartStatus {
+  available: boolean;
+  disks: SmartDisk[];
+}
+
+export interface DockerContainer {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  ports: string[];
+}
+
+export type ActiveView = 'explorer' | 'trash' | 'shares' | 'disk-usage' | 'duplicates' | 'monitor' | 'docker';
 export type ViewMode = 'grid' | 'list';
 export type SortField = 'name' | 'date' | 'size' | 'type';
 export type SortOrder = 'asc' | 'desc';

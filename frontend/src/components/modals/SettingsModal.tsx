@@ -29,7 +29,7 @@ import {
 import { api } from '../../api/client';
 import { useI18n } from '../../i18n';
 import { useStore } from '../../store/useStore';
-import type { AuditLogRecord, BackupJobRecord, NodeRecord, NodeTestResult, PasskeyRecord, UpdateCheckResult, UserRecord } from '../../types';
+import type { AuditLogRecord, BackupJobRecord, NodeRecord, NodeTestResult, PasskeyRecord, SessionRecord, UpdateCheckResult, UserRecord } from '../../types';
 import { createPasskeyCredential, isWebAuthnSupported } from '../../utils/webauthn';
 import { ModalShell } from './ModalShell';
 
@@ -88,6 +88,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
   const [totpCode, setTotpCode] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [passkeys, setPasskeys] = useState<PasskeyRecord[]>([]);
+  const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [passkeyName, setPasskeyName] = useState('');
   const [addingPasskey, setAddingPasskey] = useState(false);
   const webauthnOk = isWebAuthnSupported();
@@ -97,6 +98,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
   const [bkSrc, setBkSrc] = useState(systemInfo?.root_dir || '');
   const [bkDst, setBkDst] = useState('');
   const [bkSchedule, setBkSchedule] = useState<'daily' | 'weekly'>('daily');
+  const [bkDestNodeId, setBkDestNodeId] = useState<string>('');
   const [webhookUrl, setWebhookUrl] = useState('');
   const [lowDiskAlert, setLowDiskAlert] = useState(true);
   const [backupAlert, setBackupAlert] = useState(true);
@@ -145,10 +147,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
       void api.listAuditLogs({ q: auditQuery || undefined, limit: 50 }).then((r) => setAuditLogs(r.logs)).catch(() => undefined);
     } else if (tab === '2fa') {
       void api.listPasskeys().then((r) => setPasskeys(r.passkeys)).catch(() => undefined);
+      void api.listSessions().then((r) => setSessions(r.sessions)).catch(() => undefined);
     } else if (tab === 'servers') {
       void api.listNodes().then((r) => setNodes(r.nodes)).catch(() => undefined);
     } else if (tab === 'backups') {
       void api.listBackups().then((r) => setBackups(r.jobs)).catch(() => undefined);
+      void api.listNodes().then((r) => setNodes(r.nodes)).catch(() => undefined);
       void api.getNotificationSettings().then((r) => {
         setWebhookUrl(r.webhook_url);
         setLowDiskAlert(r.low_disk_alert);
@@ -314,7 +318,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
   const handleCreateBackup = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await api.createBackup({ name: bkName.trim(), source_path: bkSrc.trim(), destination_path: bkDst.trim(), schedule: bkSchedule });
+      await api.createBackup({
+        name: bkName.trim(),
+        source_path: bkSrc.trim(),
+        destination_path: bkDst.trim(),
+        schedule: bkSchedule,
+        dest_node_id: bkDestNodeId ? Number(bkDestNodeId) : null,
+      });
       setBkName('');
       setBkDst('');
       const r = await api.listBackups();
@@ -1146,6 +1156,74 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                 </div>
               )}
             </div>
+
+            <div className="p-4 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <p className="text-[13.5px] font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-[var(--accent)]" />
+                  {t('Sesiones activas')}
+                </p>
+                {sessions.filter((s) => !s.is_current).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void api
+                        .revokeOtherSessions()
+                        .then(async (res) => {
+                          const refreshed = await api.listSessions();
+                          setSessions(refreshed.sessions);
+                          addToast(t('Se cerraron {n} sesión(es) adicional(es)', { n: res.revoked }), 'success');
+                        })
+                        .catch((err) => addToast(err instanceof Error ? err.message : t('Error en la operación'), 'error'));
+                    }}
+                    className="px-3 py-1 rounded-full border border-red-300 dark:border-red-900/60 text-red-600 dark:text-red-400 text-[12px] font-medium hover:bg-red-50 dark:hover:bg-red-950/30"
+                  >
+                    {t('Cerrar las demás sesiones')}
+                  </button>
+                )}
+              </div>
+              {sessions.length === 0 ? (
+                <p className="text-[12px] text-[var(--text-secondary)]">{t('No hay sesiones activas registradas.')}</p>
+              ) : (
+                <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] overflow-hidden bg-[var(--bg-elevated)]">
+                  {sessions.map((s) => (
+                    <div key={s.id} className="flex items-center justify-between gap-2 px-3 py-2 text-[12px]">
+                      <div className="min-w-0">
+                        <p className="font-medium text-[var(--text-primary)] truncate flex items-center gap-2">
+                          <span className="truncate">{s.user_agent || t('Navegador web')}</span>
+                          {s.is_current && (
+                            <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px] font-semibold">
+                              {t('Actual')}
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-[11px] text-[var(--text-secondary)] font-mono">
+                          {s.ip || '—'} · {s.last_seen_at.slice(0, 16).replace('T', ' ')}
+                        </p>
+                      </div>
+                      {!s.is_current && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void api
+                              .revokeSession(s.id)
+                              .then(() => {
+                                setSessions((prev) => prev.filter((item) => item.id !== s.id));
+                                addToast(t('Sesión cerrada'), 'success');
+                              })
+                              .catch((err) => addToast(err instanceof Error ? err.message : t('Error en la operación'), 'error'));
+                          }}
+                          title={t('Cerrar sesión')}
+                          className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40"
+                        >
+                          <LogOut className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -1183,6 +1261,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                   placeholder={t('Carpeta destino')}
                   className="px-3 py-1.5 rounded-xl border border-[var(--border-menu)] bg-[var(--bg-elevated)] text-[12px] font-mono outline-none"
                 />
+                {nodes.length > 0 && (
+                  <select
+                    value={bkDestNodeId}
+                    onChange={(e) => setBkDestNodeId(e.target.value)}
+                    className="sm:col-span-2 px-3 py-1.5 rounded-xl border border-[var(--border-menu)] bg-[var(--bg-elevated)] text-[12.5px] outline-none"
+                  >
+                    <option value="">{t('Destino:')} {t('Servidor local')}</option>
+                    {nodes.map((n) => (
+                      <option key={n.id} value={String(n.id)}>
+                        {t('Destino:')} {n.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
               <div className="flex justify-end">
                 <button type="submit" className="px-4 py-1.5 rounded-full bg-[var(--primary)] text-white text-[12.5px] font-medium">
@@ -1190,6 +1282,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                 </button>
               </div>
             </form>
+
+            {isAdmin && (
+              <div className="p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex items-center justify-between gap-3 flex-wrap">
+                <div>
+                  <p className="text-[13px] font-semibold text-[var(--text-primary)]">
+                    {t('Respaldo de configuración de Kova')}
+                  </p>
+                  <p className="text-[11.5px] text-[var(--text-secondary)]">
+                    {t('Descarga una copia consistente de SQLite (usuarios, favoritos, etiquetas y nodos).')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void api.downloadExportDb().catch((err) =>
+                      addToast(err instanceof Error ? err.message : t('Error en la operación'), 'error')
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[var(--border-menu)] bg-[var(--bg-elevated)] text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {t('Descargar base de datos (.db)')}
+                </button>
+              </div>
+            )}
 
             {backups.length > 0 && (
               <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)]">

@@ -19,6 +19,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Callable, Literal
 from urllib.parse import urlparse
+from uuid import uuid4
 
 import aiofiles
 import httpx
@@ -41,10 +42,12 @@ from pydantic import BaseModel, Field
 from zipstream import ZipStream
 
 from ..config import get_settings
-from ..database import log_audit
+from ..database import get_db, log_audit, utc_now_iso
 from ..security import (
     get_allowed_roots,
+    require_admin,
     require_auth,
+    require_elevation_if_needed,
     require_write,
     resolve_safe_path,
     validate_archive_member_path,
@@ -353,7 +356,7 @@ def stat_path(
 
 
 @router.post("/mkdir")
-def make_dir(payload: MkdirRequest, user: dict = Depends(require_write)) -> dict:
+def make_dir(payload: MkdirRequest, request: Request, user: dict = Depends(require_write)) -> dict:
     allowed_roots = get_allowed_roots(user)
     parent = resolve_safe_path(payload.parent_path, allowed_roots)
     name = validate_entry_name(payload.name)
@@ -361,6 +364,7 @@ def make_dir(payload: MkdirRequest, user: dict = Depends(require_write)) -> dict
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Carpeta padre no encontrada")
 
     target = resolve_safe_path(str(parent / name), allowed_roots)
+    require_elevation_if_needed(request, user, paths=[target])
     if target.exists():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Ya existe un elemento con ese nombre")
     try:
@@ -371,7 +375,7 @@ def make_dir(payload: MkdirRequest, user: dict = Depends(require_write)) -> dict
 
 
 @router.post("/touch")
-def touch_file(payload: TouchRequest, user: dict = Depends(require_write)) -> dict:
+def touch_file(payload: TouchRequest, request: Request, user: dict = Depends(require_write)) -> dict:
     allowed_roots = get_allowed_roots(user)
     parent = resolve_safe_path(payload.parent_path, allowed_roots)
     name = validate_entry_name(payload.name)
@@ -379,6 +383,7 @@ def touch_file(payload: TouchRequest, user: dict = Depends(require_write)) -> di
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Carpeta padre no encontrada")
 
     target = resolve_safe_path(str(parent / name), allowed_roots)
+    require_elevation_if_needed(request, user, paths=[target])
     if target.exists():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Ya existe un elemento con ese nombre")
     try:
@@ -397,6 +402,7 @@ def rename_entry(payload: RenameRequest, request: Request, user: dict = Depends(
 
     new_name = validate_entry_name(payload.new_name)
     dest = resolve_safe_path(str(source.parent / new_name), allowed_roots)
+    require_elevation_if_needed(request, user, paths=[source, dest])
     if dest == source:
         return {"item": _serialize_item(source)}
     if dest.exists():
@@ -547,7 +553,7 @@ def _should_run_bg(sources: list[Path]) -> tuple[bool, int]:
 
 
 @router.post("/copy")
-async def copy_entries(payload: CopyMoveRequest, user: dict = Depends(require_write)) -> dict:
+async def copy_entries(payload: CopyMoveRequest, request: Request, user: dict = Depends(require_write)) -> dict:
     allowed_roots = await asyncio.to_thread(get_allowed_roots, user)
     dest = resolve_safe_path(payload.destination, allowed_roots)
     if not dest.exists() or not dest.is_dir():
@@ -556,6 +562,7 @@ async def copy_entries(payload: CopyMoveRequest, user: dict = Depends(require_wr
     for s in sources:
         if not s.exists():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No encontrado: {s.name}")
+    require_elevation_if_needed(request, user, paths=[dest])
 
     run_bg, total_bytes = await asyncio.to_thread(_should_run_bg, sources)
     if run_bg:
@@ -598,6 +605,7 @@ async def move_entries(payload: CopyMoveRequest, request: Request, user: dict = 
     for s in sources:
         if not s.exists():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No encontrado: {s.name}")
+    require_elevation_if_needed(request, user, paths=[*sources, dest])
 
     try:
         results = await asyncio.to_thread(
@@ -634,8 +642,10 @@ def delete_entries(payload: DeleteRequest, request: Request, user: dict = Depend
     deleted: list[str] = []
     trashed_items: list[dict] = []
 
-    for raw in payload.paths:
-        target = resolve_safe_path(raw, allowed_roots)
+    resolved_targets = [resolve_safe_path(raw, allowed_roots) for raw in payload.paths]
+    require_elevation_if_needed(request, user, paths=resolved_targets)
+
+    for target in resolved_targets:
         if (
             target == root_resolved
             or target == data_resolved
@@ -705,6 +715,7 @@ async def upload_file(
     else:
         safe_name = validate_entry_name(file.filename or "archivo")
         target = resolve_safe_path(str(dest_dir / safe_name), allowed_roots)
+    require_elevation_if_needed(request, user, paths=[target])
 
     settings = get_settings()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -1009,12 +1020,43 @@ def read_content(
     }
 
 
+def _save_file_revision(target: Path, username: str | None = None, max_keep: int = 10) -> None:
+    if not target.exists() or not target.is_file():
+        return
+    settings = get_settings()
+    if target.stat().st_size > settings.max_edit_file_bytes:
+        return
+    settings.revisions_dir.mkdir(parents=True, exist_ok=True)
+    stored_name = f"{uuid4().hex}.rev"
+    rev_path = settings.revisions_dir / stored_name
+    shutil.copy2(target, rev_path)
+    size = rev_path.stat().st_size
+    with get_db() as conn:
+        conn.execute(
+            "INSERT INTO file_revisions (path, stored_name, size, username, created_at) VALUES (?, ?, ?, ?, ?)",
+            (str(target), stored_name, size, username or "", utc_now_iso()),
+        )
+        old_rows = conn.execute(
+            "SELECT id, stored_name FROM file_revisions WHERE path = ? ORDER BY id DESC LIMIT -1 OFFSET ?",
+            (str(target), max_keep),
+        ).fetchall()
+        for old in old_rows:
+            (settings.revisions_dir / old["stored_name"]).unlink(missing_ok=True)
+            conn.execute("DELETE FROM file_revisions WHERE id = ?", (old["id"],))
+
+
 @router.put("/content")
-def save_content(payload: SaveContentRequest, user: dict = Depends(require_write)) -> dict:
+def save_content(payload: SaveContentRequest, request: Request, user: dict = Depends(require_write)) -> dict:
     allowed_roots = get_allowed_roots(user)
     target = resolve_safe_path(payload.path, allowed_roots)
+    require_elevation_if_needed(request, user, paths=[target])
     if not target.parent.exists():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Carpeta padre no encontrada")
+
+    try:
+        _save_file_revision(target, user.get("username"))
+    except OSError:
+        pass
 
     tmp_path = target.parent / f".{target.name}.tmp.{os.getpid()}"
     try:
@@ -1038,6 +1080,86 @@ def save_content(payload: SaveContentRequest, user: dict = Depends(require_write
         raise
 
     return {"ok": True, "item": _serialize_item(target)}
+
+
+@router.get("/revisions")
+def list_revisions(
+    path: str = Query(...),
+    user: dict = Depends(require_auth),
+) -> dict:
+    allowed_roots = get_allowed_roots(user)
+    target = resolve_safe_path(path, allowed_roots)
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT id, size, username, created_at FROM file_revisions WHERE path = ? ORDER BY id DESC LIMIT 20",
+            (str(target),),
+        ).fetchall()
+    return {
+        "revisions": [
+            {
+                "id": int(r["id"]),
+                "size": int(r["size"]),
+                "username": r["username"] or "",
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+    }
+
+
+@router.get("/revisions/{rev_id}")
+def get_revision(rev_id: int, user: dict = Depends(require_auth)) -> dict:
+    settings = get_settings()
+    allowed_roots = get_allowed_roots(user)
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT id, path, stored_name, size, username, created_at FROM file_revisions WHERE id = ?",
+            (rev_id,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Revisión no encontrada")
+    resolve_safe_path(row["path"], allowed_roots)
+    rev_path = settings.revisions_dir / row["stored_name"]
+    if not rev_path.is_file():
+        raise HTTPException(status_code=404, detail="Archivo de revisión no encontrado")
+    return {
+        "id": int(row["id"]),
+        "path": row["path"],
+        "size": int(row["size"]),
+        "username": row["username"] or "",
+        "created_at": row["created_at"],
+        "content": rev_path.read_text(encoding="utf-8", errors="replace"),
+    }
+
+
+@router.post("/revisions/{rev_id}/restore")
+def restore_revision(
+    rev_id: int,
+    request: Request,
+    user: dict = Depends(require_write),
+) -> dict:
+    settings = get_settings()
+    allowed_roots = get_allowed_roots(user)
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT id, path, stored_name FROM file_revisions WHERE id = ?",
+            (rev_id,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Revisión no encontrada")
+    target = resolve_safe_path(row["path"], allowed_roots)
+    require_elevation_if_needed(request, user, paths=[target])
+    rev_path = settings.revisions_dir / row["stored_name"]
+    if not rev_path.is_file():
+        raise HTTPException(status_code=404, detail="Archivo de revisión no encontrado")
+    try:
+        _save_file_revision(target, user.get("username"))
+    except OSError:
+        pass
+    tmp_path = target.parent / f".{target.name}.rev.{os.getpid()}"
+    shutil.copy2(rev_path, tmp_path)
+    os.replace(tmp_path, target)
+    return {"ok": True, "item": _serialize_item(target), "content": target.read_text(encoding="utf-8", errors="replace")}
 
 
 def _compress_sync(sources: list[Path], out_path: Path, fmt: str, task: TaskState) -> None:
@@ -1194,10 +1316,11 @@ def _extract_sync(archive_path: Path, dest_dir: Path, task: TaskState) -> None:
 
 
 @router.post("/extract")
-async def extract_archive(payload: ExtractRequest, user: dict = Depends(require_write)) -> dict:
+async def extract_archive(payload: ExtractRequest, request: Request, user: dict = Depends(require_write)) -> dict:
     allowed_roots = await asyncio.to_thread(get_allowed_roots, user)
     archive_path = resolve_safe_path(payload.path, allowed_roots)
     dest_dir = resolve_safe_path(payload.destination_dir, allowed_roots)
+    require_elevation_if_needed(request, user, paths=[dest_dir])
     if not archive_path.exists() or not archive_path.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Archivo comprimido no encontrado")
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -1226,6 +1349,7 @@ def chmod_entry(payload: ChmodRequest, request: Request, user: dict = Depends(re
     target = resolve_safe_path(payload.path, allowed_roots)
     if not target.exists():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Elemento no encontrado")
+    require_elevation_if_needed(request, user, paths=[target])
     try:
         mode_int = int(payload.mode_octal.strip(), 8)
     except ValueError as exc:
@@ -1565,7 +1689,7 @@ def _remote_download_sync(url: str, target_path: Path, task: TaskState) -> None:
 
 
 @router.post("/remote-download")
-async def remote_download(payload: RemoteDownloadRequest, user: dict = Depends(require_write)) -> dict:
+async def remote_download(payload: RemoteDownloadRequest, request: Request, user: dict = Depends(require_write)) -> dict:
     safe_url = await asyncio.to_thread(_validate_remote_url, payload.url)
     allowed_roots = await asyncio.to_thread(get_allowed_roots, user)
     dest_dir = resolve_safe_path(payload.destination, allowed_roots)
@@ -1576,6 +1700,7 @@ async def remote_download(payload: RemoteDownloadRequest, user: dict = Depends(r
     raw_name = payload.filename.strip() if payload.filename and payload.filename.strip() else inferred
     safe_name = validate_entry_name(raw_name)
     target = unique_destination_path(resolve_safe_path(str(dest_dir / safe_name), allowed_roots))
+    require_elevation_if_needed(request, user, paths=[target])
 
     task = task_manager.create_task("download", f"Descargando {target.name}", total_bytes=0)
 
@@ -2184,11 +2309,12 @@ def _resolve_gid(group: str | None) -> int:
 
 
 @router.post("/chown")
-def chown_entry(payload: ChownRequest, request: Request, user: dict = Depends(require_write)) -> dict:
+def chown_entry(payload: ChownRequest, request: Request, user: dict = Depends(require_admin)) -> dict:
     allowed_roots = get_allowed_roots(user)
     target = resolve_safe_path(payload.path, allowed_roots)
     if not target.exists() and not target.is_symlink():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Elemento no encontrado")
+    require_elevation_if_needed(request, user, paths=[target], force=True)
 
     if not payload.owner and not payload.group:
         raise HTTPException(
@@ -2233,7 +2359,7 @@ def chown_entry(payload: ChownRequest, request: Request, user: dict = Depends(re
 
 
 @router.post("/symlink")
-def create_symlink(payload: SymlinkRequest, user: dict = Depends(require_write)) -> dict:
+def create_symlink(payload: SymlinkRequest, request: Request, user: dict = Depends(require_write)) -> dict:
     allowed_roots = get_allowed_roots(user)
     parent = resolve_safe_path(payload.parent_path, allowed_roots)
     if not parent.exists() or not parent.is_dir():
@@ -2242,6 +2368,7 @@ def create_symlink(payload: SymlinkRequest, user: dict = Depends(require_write))
     name = validate_entry_name(payload.name)
     resolved_target = resolve_safe_path(payload.target_path, allowed_roots)
     link_path = resolve_safe_path(str(parent / name), allowed_roots)
+    require_elevation_if_needed(request, user, paths=[link_path])
     if link_path.exists() or link_path.is_symlink():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Ya existe un elemento con ese nombre")
 
@@ -2502,6 +2629,7 @@ def batch_rename_entries(
         plan.append((src, dst))
 
     src_set = {s for s, _ in plan}
+    require_elevation_if_needed(request, user, paths=[p for pair in plan for p in pair])
     for _src, dst in plan:
         if dst.exists() and dst not in src_set:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Ya existe '{dst.name}' en la carpeta")

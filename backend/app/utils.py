@@ -307,7 +307,7 @@ _MOUNTS_CACHE_TTL = 15.0
 
 
 def get_system_mounts(excluded_fs: set[str]) -> list[dict]:
-    """Return real physical disks, network mounts (NFS/CIFS/SMB) and mounted folders (15s cached)."""
+    """Devuelve discos físicos, montajes de red y carpetas montadas (caché 15s)."""
     data_dir_raw = os.environ.get("DATA_DIR", "").strip()
     data_dir_resolved = Path(data_dir_raw).resolve(strict=False) if data_dir_raw else None
     cache_key = (frozenset(excluded_fs), data_dir_raw)
@@ -453,7 +453,7 @@ def validate_outbound_url(raw_url: str) -> str:
 
 
 def get_local_ips() -> list[dict[str, str]]:
-    """Detect real LAN and VPN (e.g. ZeroTier) IPv4 addresses."""
+    """Detecta direcciones IPv4 reales de LAN y VPN."""
     results: list[dict[str, str]] = []
     seen: set[str] = set()
 

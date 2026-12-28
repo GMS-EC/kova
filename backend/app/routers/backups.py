@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import json
 import logging
 import shutil
+import os
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 from urllib.parse import urlparse
@@ -13,10 +16,11 @@ from pydantic import BaseModel, Field
 
 from ..config import get_settings
 from ..database import get_db, rows_to_dicts, utc_now_iso
-from ..security import _load_user_record, get_allowed_roots, require_auth, require_write, resolve_safe_path
+from ..security import _load_user_record, get_allowed_roots, require_auth, require_write, resolve_safe_path, user_can_access_node
 from ..utils import unique_destination_path, validate_outbound_url
+from .nodes import get_active_node
 
-logger = logging.getLogger("arka")
+logger = logging.getLogger("kova")
 
 router = APIRouter(tags=["backups-notifications"])
 
@@ -27,6 +31,7 @@ class BackupJobRequest(BaseModel):
     destination_path: str
     schedule: Literal["daily", "weekly"] = "daily"
     enabled: bool = True
+    dest_node_id: int | None = None
 
 
 class NotificationSettingsRequest(BaseModel):
@@ -68,6 +73,51 @@ def send_webhook_notification(title: str, message: str) -> bool:
         return False
 
 
+def _upload_to_remote_node(src: Path, dest_dir: str, node: dict, owner_user: dict | None = None) -> str:
+    role = (owner_user.get("role") or "editor") if owner_user else "admin"
+    username = (owner_user.get("username") or "kova-backup") if owner_user else "kova-backup"
+    headers = {
+        "X-Kova-Agent-Token": node["token"],
+        "X-Kova-Forwarded-Role": str(role),
+        "X-Kova-Forwarded-User": str(username),
+    }
+    if owner_user and role != "admin":
+        fwd_paths = list(owner_user.get("allowed_paths") or [])
+        if not fwd_paths and owner_user.get("home_root"):
+            fwd_paths = [str(owner_user["home_root"])]
+        if fwd_paths:
+            headers["X-Kova-Forwarded-Paths"] = json.dumps(fwd_paths)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    base_rel = f"{src.name}_{stamp}"
+    with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=120.0, write=120.0, pool=10.0)) as client:
+        if src.is_file():
+            with open(src, "rb") as fh:
+                res = client.post(
+                    f"{node['url']}/api/fs/upload",
+                    data={"destination": dest_dir, "relative_path": base_rel},
+                    files={"file": (src.name, fh, "application/octet-stream")},
+                    headers=headers,
+                )
+                res.raise_for_status()
+        else:
+            for root, _dirs, files in os.walk(src, followlinks=False):
+                rp = Path(root)
+                for f in files:
+                    fp = rp / f
+                    if fp.is_symlink() or not fp.is_file():
+                        continue
+                    rel = f"{base_rel}/{fp.relative_to(src).as_posix()}"
+                    with open(fp, "rb") as fh:
+                        res = client.post(
+                            f"{node['url']}/api/fs/upload",
+                            data={"destination": dest_dir, "relative_path": rel},
+                            files={"file": (fp.name, fh, "application/octet-stream")},
+                            headers=headers,
+                        )
+                        res.raise_for_status()
+    return f"{node['name']}:{dest_dir.rstrip('/')}/{base_rel}"
+
+
 def _run_backup_job(job: dict) -> str:
     owner_user = None
     owner_id = job.get("owner_id")
@@ -75,9 +125,17 @@ def _run_backup_job(job: dict) -> str:
         owner_user = _load_user_record(int(owner_id))
     allowed_roots = get_allowed_roots(owner_user)
     src = resolve_safe_path(job["source_path"], allowed_roots)
-    dst_parent = resolve_safe_path(job["destination_path"], allowed_roots)
     if not src.exists():
         raise FileNotFoundError(f"Origen no encontrado: {src}")
+
+    dest_node_id = job.get("dest_node_id")
+    if dest_node_id is not None:
+        node = get_active_node(int(dest_node_id))
+        if node is None:
+            raise RuntimeError("Servidor destino no encontrado o deshabilitado")
+        return _upload_to_remote_node(src, job["destination_path"], node, owner_user)
+
+    dst_parent = resolve_safe_path(job["destination_path"], allowed_roots)
     dst_parent.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     out_name = f"{src.name}_{stamp}"
@@ -154,22 +212,31 @@ def list_backups(user: dict = Depends(require_auth)) -> dict:
 def create_backup(payload: BackupJobRequest, user: dict = Depends(require_write)) -> dict:
     allowed_roots = get_allowed_roots(user)
     src = resolve_safe_path(payload.source_path, allowed_roots)
-    dst = resolve_safe_path(payload.destination_path, allowed_roots)
     if not src.exists():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ruta origen no encontrada")
+    dest_node_id = payload.dest_node_id
+    if dest_node_id is not None:
+        if not user_can_access_node(user, int(dest_node_id)):
+            raise HTTPException(status_code=403, detail="No tienes permiso sobre el servidor destino")
+        if get_active_node(int(dest_node_id)) is None:
+            raise HTTPException(status_code=404, detail="Servidor destino no encontrado")
+        dst_str = payload.destination_path.strip()
+    else:
+        dst_str = str(resolve_safe_path(payload.destination_path, allowed_roots))
     with get_db() as conn:
         cur = conn.execute(
             """
-            INSERT INTO backup_jobs (name, source_path, destination_path, schedule, enabled, owner_id, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO backup_jobs (name, source_path, destination_path, schedule, enabled, owner_id, dest_node_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.name.strip(),
                 str(src),
-                str(dst),
+                dst_str,
                 payload.schedule,
                 1 if payload.enabled else 0,
                 user.get("id"),
+                int(dest_node_id) if dest_node_id is not None else None,
                 utc_now_iso(),
             ),
         )

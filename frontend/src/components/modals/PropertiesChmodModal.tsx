@@ -42,7 +42,9 @@ export const PropertiesChmodModal: React.FC<PropertiesChmodModalProps> = ({
   onClose,
 }) => {
   const { t } = useI18n();
+  const { authEnabled, user } = useStore();
   const [statItem, setStatItem] = useState<FileItem>(item);
+  const canUseChown = Boolean(statItem.can_chown) && (!authEnabled || user?.role === 'admin');
   const [calcLoading, setCalcLoading] = useState(false);
   const [modeOctal, setModeOctal] = useState(item.mode_octal || '644');
   const [recursive, setRecursive] = useState(false);
@@ -310,7 +312,7 @@ export const PropertiesChmodModal: React.FC<PropertiesChmodModalProps> = ({
           </div>
         </form>
 
-        {statItem.can_chown && (
+        {canUseChown && (
           <form onSubmit={handleSaveChown} className="pt-4 border-t border-[var(--border-subtle)] space-y-3">
             <p className="text-[13px] font-semibold text-[var(--text-primary)]">
               {t('Propietario y grupo (chown)')}

@@ -80,7 +80,7 @@ export const FileGrid: React.FC<FileGridProps> = React.memo(({
 
   const handleDragStart = (e: React.DragEvent, item: FileItem) => {
     const paths = selectedPaths.includes(item.path) ? selectedPaths : [item.path];
-    e.dataTransfer.setData('application/x-archivos-paths', JSON.stringify(paths));
+    e.dataTransfer.setData('application/x-kova-paths', JSON.stringify(paths));
     e.dataTransfer.effectAllowed = 'move';
   };
 
@@ -191,7 +191,7 @@ export const FileGrid: React.FC<FileGridProps> = React.memo(({
               draggable
               onDragStart={(e) => handleDragStart(e, item)}
               onDragOver={(e) => {
-                if (item.is_dir && e.dataTransfer.types.includes('application/x-archivos-paths')) {
+                if (item.is_dir && e.dataTransfer.types.includes('application/x-kova-paths')) {
                   e.preventDefault();
                   setDragOverFolder(item.path);
                 }
@@ -201,7 +201,7 @@ export const FileGrid: React.FC<FileGridProps> = React.memo(({
                 if (!item.is_dir) return;
                 e.preventDefault();
                 setDragOverFolder(null);
-                const raw = e.dataTransfer.getData('application/x-archivos-paths');
+                const raw = e.dataTransfer.getData('application/x-kova-paths');
                 if (raw) {
                   try {
                     const paths = JSON.parse(raw) as string[];

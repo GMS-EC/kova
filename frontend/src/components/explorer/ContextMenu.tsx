@@ -21,6 +21,7 @@ import {
   Scissors,
   ScrollText,
   Share2,
+  Tag,
   Terminal,
   Trash2,
 } from 'lucide-react';
@@ -56,6 +57,7 @@ interface ContextMenuProps {
   onAnalyzeDiskUsage: (item: FileItem) => void;
   onFindDuplicates: (item: FileItem) => void;
   onCopyPath: (item: FileItem) => void;
+  onTags?: (item: FileItem) => void;
   onProperties: (item: FileItem) => void;
   onDelete: (item: FileItem) => void;
   onNewFile: () => void;
@@ -90,6 +92,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onAnalyzeDiskUsage,
   onFindDuplicates,
   onCopyPath,
+  onTags,
   onProperties,
   onDelete,
   onNewFile,
@@ -238,6 +241,12 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
             <Link2 className="w-4 h-4 opacity-75" />
             <span>{t('Copiar ruta')}</span>
           </button>
+          {onTags && (
+            <button type="button" className={btnCls} onClick={act(() => onTags(menu.item!))}>
+              <Tag className="w-4 h-4 opacity-75" />
+              <span>{t('Etiquetas')}</span>
+            </button>
+          )}
           <button type="button" className={btnCls} onClick={act(() => onProperties(menu.item!))}>
             <Info className="w-4 h-4 opacity-75" />
             <span>{t('Propiedades y permisos')}</span>

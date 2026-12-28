@@ -7,8 +7,10 @@ import type {
   Bookmark,
   Breadcrumb,
   DiskUsageResponse,
+  DockerContainer,
   DriveInfo,
   FileItem,
+  FileRevision,
   LocationInfo,
   MediaProbeResponse,
   NodeRecord,
@@ -16,12 +18,15 @@ import type {
   OfficePreviewResponse,
   PasskeyRecord,
   SearchFilters,
+  SessionRecord,
   ShareRecord,
+  SmartStatus,
   SmbShareRecord,
   SortField,
   SortOrder,
   SshProfile,
   SystemInfo,
+  SystemMetrics,
   TaskRecord,
   TrashItem,
   UpdateCheckResult,
@@ -37,10 +42,15 @@ export class ApiError extends Error {
 }
 
 let unauthorizedHandler: (() => void) | null = null;
+let elevationHandler: (() => Promise<boolean>) | null = null;
 let activeNodeId: number | null = null;
 
 export function setUnauthorizedHandler(fn: () => void) {
   unauthorizedHandler = fn;
+}
+
+export function setElevationHandler(fn: (() => Promise<boolean>) | null) {
+  elevationHandler = fn;
 }
 
 export function setApiNodeId(id: number | null) {
@@ -63,7 +73,7 @@ export function wsUrlWithNode(pathWithQuery: string): string {
   return appendNodeParam(base);
 }
 
-async function request<T>(url: string, options?: RequestInit): Promise<T> {
+async function request<T>(url: string, options?: RequestInit, _retriedElevation = false): Promise<T> {
   const res = await fetch(url, {
     credentials: 'include',
     ...options,
@@ -74,7 +84,19 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
     },
   });
 
-  if (res.status === 401 && !url.includes('/api/auth/login') && !url.startsWith('/api/public/')) {
+  if (
+    res.status === 428 &&
+    !_retriedElevation &&
+    elevationHandler &&
+    !url.includes('/api/auth/elevate')
+  ) {
+    const ok = await elevationHandler();
+    if (ok) {
+      return request<T>(url, options, true);
+    }
+  }
+
+  if (res.status === 401 && !url.includes('/api/auth/login') && !url.includes('/api/auth/elevate') && !url.startsWith('/api/public/')) {
     if (unauthorizedHandler) unauthorizedHandler();
   }
 
@@ -113,6 +135,27 @@ export const api = {
   disable2FA: () =>
     request<{ ok: boolean }>('/api/auth/2fa/disable', { method: 'POST' }),
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  elevate: (password: string, totp_code?: string) =>
+    request<{ ok: boolean; elevated: boolean; elevated_until: number | null; ttl_minutes: number }>(
+      '/api/auth/elevate',
+      {
+        method: 'POST',
+        body: JSON.stringify({ password, ...(totp_code ? { totp_code } : {}) }),
+      }
+    ),
+  revokeElevation: () =>
+    request<{ ok: boolean; elevated: boolean; elevated_until: null }>('/api/auth/elevate/revoke', {
+      method: 'POST',
+    }),
+  listSessions: () => request<{ sessions: SessionRecord[] }>('/api/auth/sessions'),
+  revokeSession: (sessionId: string) =>
+    request<{ ok: boolean }>(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    }),
+  revokeOtherSessions: () =>
+    request<{ ok: boolean; revoked: number }>('/api/auth/sessions/revoke-others', {
+      method: 'POST',
+    }),
   changePassword: (current_password: string, new_password: string) =>
     request<{ ok: boolean; message: string }>('/api/auth/change-password', {
       method: 'POST',
@@ -120,6 +163,61 @@ export const api = {
     }),
 
   systemInfo: () => request<SystemInfo>('/api/system/info'),
+  systemMetrics: () => request<SystemMetrics>('/api/system/metrics'),
+  systemSmart: () => request<SmartStatus>('/api/system/smart'),
+  exportDbUrl: () => '/api/system/export-db',
+  downloadExportDb: async (_retriedElevation = false): Promise<void> => {
+    const res = await fetch('/api/system/export-db', { credentials: 'include' });
+    if (res.status === 428 && !_retriedElevation && elevationHandler) {
+      const ok = await elevationHandler();
+      if (ok) return api.downloadExportDb(true);
+    }
+    if (res.status === 401 && unauthorizedHandler) unauthorizedHandler();
+    if (!res.ok) {
+      let detail = `Error ${res.status}`;
+      try {
+        const data = await res.json();
+        detail = data.detail || data.message || detail;
+      } catch {
+      }
+      throw new ApiError(detail, res.status);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const cd = res.headers.get('content-disposition') || '';
+    const match = cd.match(/filename="?([^";]+)"?/i);
+    a.download = match ? match[1] : 'kova-config.db';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+  dockerContainers: () => request<{ containers: DockerContainer[] }>('/api/docker/containers'),
+  dockerLogs: (id: string, tail = 120) =>
+    request<{ id: string; logs: string }>(`/api/docker/containers/${encodeURIComponent(id)}/logs?tail=${tail}`),
+  dockerAction: (id: string, action: 'start' | 'stop' | 'restart') =>
+    request<{ ok: boolean; id: string; action: string }>(`/api/docker/containers/${encodeURIComponent(id)}/${action}`, {
+      method: 'POST',
+    }),
+  listTags: () => request<{ tags: { tag: string; color: string; count: number }[] }>('/api/tags'),
+  getPathTags: (path: string) =>
+    request<{ tags: { tag: string; color: string; created_at: string }[] }>(
+      `/api/tags/path?path=${encodeURIComponent(path)}`
+    ),
+  assignTag: (path: string, tag: string, color: string) =>
+    request<{ ok: boolean; path: string; tag: string; color: string }>('/api/tags/assign', {
+      method: 'POST',
+      body: JSON.stringify({ path, tag, color }),
+    }),
+  removeTag: (path: string, tag: string) =>
+    request<{ ok: boolean }>('/api/tags/assign', {
+      method: 'DELETE',
+      body: JSON.stringify({ path, tag }),
+    }),
+  listTaggedFiles: (tag: string) =>
+    request<{ tag: string; items: FileItem[] }>(`/api/tags/files?tag=${encodeURIComponent(tag)}`),
   checkUpdate: (force = false) =>
     request<UpdateCheckResult>(`/api/system/check-update${force ? '?force=true' : ''}`),
   drives: () => request<{ drives: DriveInfo[] }>('/api/system/drives'),
@@ -165,6 +263,27 @@ export const api = {
       items: FileItem[];
       total: number;
     }>(`/api/fs/list?${params.toString()}`, { signal });
+  },
+  listDirForNode: (
+    nodeId: number | null,
+    path: string | null,
+    showHidden: boolean,
+    sort: SortField,
+    order: SortOrder
+  ) => {
+    const params = new URLSearchParams();
+    if (path) params.set('path', path);
+    params.set('show_hidden', String(showHidden));
+    params.set('sort', sort);
+    params.set('order', order);
+    const headers: Record<string, string> = nodeId !== null ? { 'X-Kova-Node': String(nodeId) } : {};
+    return request<{
+      current_path: string;
+      root_id: string;
+      breadcrumbs: Breadcrumb[];
+      items: FileItem[];
+      total: number;
+    }>(`/api/fs/list?${params.toString()}`, { headers });
   },
   stat: (path: string, calcSize = false) =>
     request<{ item: FileItem }>(
@@ -214,6 +333,16 @@ export const api = {
     request<{ ok: boolean; item: FileItem }>('/api/fs/content', {
       method: 'PUT',
       body: JSON.stringify({ path, content }),
+    }),
+  listRevisions: (path: string) =>
+    request<{ revisions: FileRevision[] }>(`/api/fs/revisions?path=${encodeURIComponent(path)}`),
+  getRevision: (revId: number) =>
+    request<{ id: number; path: string; size: number; username: string; created_at: string; content: string }>(
+      `/api/fs/revisions/${revId}`
+    ),
+  restoreRevision: (revId: number) =>
+    request<{ ok: boolean; item: FileItem; content: string }>(`/api/fs/revisions/${revId}/restore`, {
+      method: 'POST',
     }),
   compress: (paths: string[], destination_name: string, format: 'zip' | 'tar.gz' = 'zip') =>
     request<{ ok: boolean; task_id: string; output_path: string }>('/api/fs/compress', {
@@ -312,8 +441,13 @@ export const api = {
     request<{ path: string; folders: { name: string; path: string }[] }>(
       `/api/fs/tree?path=${encodeURIComponent(path)}`
     ),
-  downloadUrl: (path: string, inline = false) =>
-    appendNodeParam(`/api/fs/download?path=${encodeURIComponent(path)}&inline=${inline}`),
+  downloadUrl: (path: string, inline = false, nodeIdOverride?: number | null) => {
+    const base = `/api/fs/download?path=${encodeURIComponent(path)}&inline=${inline}`;
+    if (nodeIdOverride !== undefined) {
+      return nodeIdOverride !== null ? `${base}&node=${nodeIdOverride}` : base;
+    }
+    return appendNodeParam(base);
+  },
   thumbnailUrl: (path: string) =>
     appendNodeParam(`/api/fs/thumbnail?path=${encodeURIComponent(path)}`),
 
@@ -628,6 +762,7 @@ export const api = {
     source_path: string;
     destination_path: string;
     schedule: 'daily' | 'weekly';
+    dest_node_id?: number | null;
   }) =>
     request<{ ok: boolean; job: BackupJobRecord }>('/api/backups', {
       method: 'POST',
@@ -709,6 +844,16 @@ export const api = {
       '/api/auth/passkeys/login/verify',
       { method: 'POST', body: JSON.stringify({ challenge_id, credential }) }
     ),
+  elevatePasskeyOptions: () =>
+    request<{ challenge_id: string; options: Record<string, unknown> }>(
+      '/api/auth/passkeys/elevate/options',
+      { method: 'POST' }
+    ),
+  elevatePasskeyVerify: (challenge_id: string, credential: Record<string, unknown>) =>
+    request<{ ok: boolean; elevated: boolean; elevated_until: number | null; ttl_minutes: number }>(
+      '/api/auth/passkeys/elevate/verify',
+      { method: 'POST', body: JSON.stringify({ challenge_id, credential }) }
+    ),
 
   adminResetUser2FA: (userId: number) =>
     request<{ ok: boolean }>(`/api/users/${userId}/reset-2fa`, { method: 'POST' }),
@@ -739,4 +884,15 @@ export const api = {
       docker_compose: string;
       env_file: string;
     }>(`/api/nodes/${id}/compose`),
+  transferBetweenNodes: (payload: {
+    source_node_id: number | null;
+    source_paths: string[];
+    dest_node_id: number | null;
+    dest_dir: string;
+    mode: 'copy' | 'move';
+  }) =>
+    request<{ ok: boolean; task_id: string }>('/api/nodes/transfer', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

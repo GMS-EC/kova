@@ -9,12 +9,24 @@ from ..config import get_settings
 from ..database import get_db, log_audit, utc_now_iso
 from ..security import (
     check_login_rate_limit,
+    check_rate_limit,
     clear_login_failures,
+    clear_rate_failures,
     create_access_token,
+    create_elevation_token,
+    create_user_session,
     get_current_user_optional,
+    get_elevation_expiry,
     hash_password,
+    list_user_sessions,
     record_login_failure,
+    record_rate_failure,
+    require_admin,
     require_auth,
+    revoke_other_sessions,
+    revoke_user_session,
+    set_elevation_cookie as _set_elevation_cookie,
+    set_session_cookie as _set_session_cookie,
     verify_password,
 )
 from ..totp import build_otpauth_uri, generate_recovery_codes, generate_totp_secret, verify_totp_code
@@ -38,17 +50,9 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(..., min_length=4, max_length=256)
 
 
-def _set_session_cookie(response: Response, token: str) -> None:
-    settings = get_settings()
-    response.set_cookie(
-        key=settings.cookie_name,
-        value=token,
-        max_age=settings.session_hours * 3600,
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
-        path="/",
-    )
+class ElevateRequest(BaseModel):
+    password: str = Field(..., min_length=1, max_length=256)
+    totp_code: str | None = Field(default=None, max_length=16)
 
 
 def _user_count() -> int:
@@ -62,11 +66,16 @@ def auth_status(request: Request) -> dict:
     settings = get_settings()
     setup_required = settings.auth_enabled and _user_count() == 0
     user = get_current_user_optional(request)
+    elevated_until = get_elevation_expiry(request, user)
     return {
         "auth_enabled": settings.auth_enabled,
         "setup_required": setup_required,
         "authenticated": user is not None,
         "user": user,
+        "elevation_required": settings.elevation_required and settings.auth_enabled,
+        "elevated": elevated_until is not None,
+        "elevated_until": elevated_until,
+        "elevation_ttl_minutes": settings.elevation_ttl_minutes,
     }
 
 
@@ -102,7 +111,8 @@ def setup_admin(payload: AuthCredentials, request: Request, response: Response) 
             )
             user_id = int(cursor.lastrowid)
 
-    token = create_access_token(username, user_id)
+    sid = create_user_session(user_id, request)
+    token = create_access_token(username, user_id, session_id=sid)
     _set_session_cookie(response, token)
     log_audit(
         "setup",
@@ -176,7 +186,8 @@ def login(payload: AuthCredentials, request: Request, response: Response) -> dic
 
     clear_login_failures(client_ip)
     token_ver = int(row["token_version"] or 0) if "token_version" in row.keys() else 0
-    token = create_access_token(row["username"], int(row["id"]), token_ver)
+    sid = create_user_session(int(row["id"]), request)
+    token = create_access_token(row["username"], int(row["id"]), token_ver, session_id=sid)
     _set_session_cookie(response, token)
     log_audit(
         "login",
@@ -201,6 +212,9 @@ def logout(request: Request, response: Response) -> dict:
     user = get_current_user_optional(request)
     if user:
         uid = int(user.get("id") or 0)
+        sid = user.get("session_id")
+        if uid > 0 and sid:
+            revoke_user_session(str(sid), uid)
         if uid > 0:
             with get_db() as conn:
                 conn.execute(
@@ -214,7 +228,94 @@ def logout(request: Request, response: Response) -> dict:
             ip=request.client.host if request.client else None,
         )
     response.delete_cookie(key=settings.cookie_name, path="/")
+    response.delete_cookie(key=settings.elevation_cookie_name, path="/")
     return {"ok": True}
+
+
+@router.post("/elevate")
+def elevate_session(
+    payload: ElevateRequest,
+    request: Request,
+    response: Response,
+    admin: dict = Depends(require_admin),
+) -> dict:
+    settings = get_settings()
+    if not settings.auth_enabled:
+        return {
+            "ok": True,
+            "elevated": True,
+            "elevated_until": None,
+            "ttl_minutes": settings.elevation_ttl_minutes,
+        }
+
+    client_ip = request.client.host if request.client else "unknown"
+    check_rate_limit(
+        "elevate",
+        f"{client_ip}:{admin['id']}",
+        detail="Demasiados intentos de elevación. Espera unos minutos e inténtalo de nuevo.",
+    )
+
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT id, username, password_hash, totp_secret, totp_enabled, token_version FROM users WHERE id = ?",
+            (admin["id"],),
+        ).fetchone()
+
+    if row is None or not verify_password(payload.password, row["password_hash"]):
+        record_rate_failure("elevate", f"{client_ip}:{admin['id']}")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Contraseña incorrecta",
+        )
+
+    if row["totp_enabled"] and row["totp_secret"]:
+        code = (payload.totp_code or "").strip()
+        if not code:
+            record_rate_failure("elevate", f"{client_ip}:{admin['id']}")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Se requiere código 2FA",
+            )
+        if not verify_totp_code(row["totp_secret"], code):
+            record_rate_failure("elevate", f"{client_ip}:{admin['id']}")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Código 2FA incorrecto",
+            )
+
+    clear_rate_failures("elevate", f"{client_ip}:{admin['id']}")
+    token, exp_ts = create_elevation_token(int(row["id"]), int(row["token_version"] or 0))
+    _set_elevation_cookie(response, token)
+    log_audit(
+        "elevate",
+        user_id=admin.get("id"),
+        username=admin.get("username"),
+        ip=client_ip,
+        details=f"Modo elevado activado ({settings.elevation_ttl_minutes} min)",
+    )
+    return {
+        "ok": True,
+        "elevated": True,
+        "elevated_until": exp_ts,
+        "ttl_minutes": settings.elevation_ttl_minutes,
+    }
+
+
+@router.post("/elevate/revoke")
+def revoke_elevation(
+    request: Request,
+    response: Response,
+    user: dict = Depends(require_auth),
+) -> dict:
+    settings = get_settings()
+    response.delete_cookie(key=settings.elevation_cookie_name, path="/")
+    log_audit(
+        "elevate_revoke",
+        user_id=user.get("id"),
+        username=user.get("username"),
+        ip=request.client.host if request.client else None,
+    )
+    return {"ok": True, "elevated": False, "elevated_until": None}
 
 
 @router.get("/me")
@@ -267,9 +368,53 @@ def disable_2fa(user: dict = Depends(require_auth)) -> dict:
     return {"ok": True}
 
 
+@router.get("/sessions")
+def get_sessions(user: dict = Depends(require_auth)) -> dict:
+    uid = int(user.get("id") or 0)
+    if uid <= 0:
+        return {"sessions": []}
+    return {"sessions": list_user_sessions(uid, user.get("session_id"))}
+
+
+@router.post("/sessions/revoke-others")
+def revoke_others(request: Request, user: dict = Depends(require_auth)) -> dict:
+    uid = int(user.get("id") or 0)
+    if uid <= 0:
+        return {"ok": True, "revoked": 0}
+    count = revoke_other_sessions(uid, user.get("session_id"))
+    log_audit(
+        "sessions_revoke_others",
+        user_id=uid,
+        username=user.get("username"),
+        ip=request.client.host if request.client else None,
+        details=f"revoked={count}",
+    )
+    return {"ok": True, "revoked": count}
+
+
+@router.delete("/sessions/{session_id}")
+def revoke_session_endpoint(
+    session_id: str,
+    request: Request,
+    user: dict = Depends(require_auth),
+) -> dict:
+    uid = int(user.get("id") or 0)
+    if not revoke_user_session(session_id, uid):
+        raise HTTPException(status_code=404, detail="Sesión no encontrada")
+    log_audit(
+        "session_revoke",
+        user_id=uid,
+        username=user.get("username"),
+        ip=request.client.host if request.client else None,
+        details=f"sid={session_id[:8]}",
+    )
+    return {"ok": True}
+
+
 @router.post("/change-password")
 def change_password(
     payload: ChangePasswordRequest,
+    request: Request,
     response: Response,
     user: dict = Depends(require_auth),
 ) -> dict:
@@ -304,6 +449,8 @@ def change_password(
             "SELECT token_version FROM users WHERE id = ?",
             (user["id"],),
         ).fetchone()["token_version"]
-    new_token = create_access_token(user["username"], int(user["id"]), int(new_tv or 0))
+    revoke_other_sessions(int(user["id"]), None)
+    new_sid = create_user_session(int(user["id"]), request)
+    new_token = create_access_token(user["username"], int(user["id"]), int(new_tv or 0), session_id=new_sid)
     _set_session_cookie(response, new_token)
     return {"ok": True, "message": "Contraseña actualizada correctamente"}

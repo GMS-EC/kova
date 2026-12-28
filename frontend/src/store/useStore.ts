@@ -20,7 +20,7 @@ import type {
 import { translateDynamic, type Language } from '../i18n';
 import { generateUUID } from '../utils/compat';
 
-const PREFS_KEY = 'archivos_prefs_v1';
+const PREFS_KEY = 'kova_prefs_v1';
 let activeNavController: AbortController | null = null;
 
 interface SavedPrefs {
@@ -97,6 +97,10 @@ interface AppState {
   setupRequired: boolean;
   authenticated: boolean;
   user: AuthUser | null;
+  elevationRequired: boolean;
+  elevated: boolean;
+  elevatedUntil: number | null;
+  elevationTtlMinutes: number;
 
   activeView: ActiveView;
   mobileSidebarOpen: boolean;
@@ -128,8 +132,26 @@ interface AppState {
   transfers: TransferItem[];
   transfersMinimized: boolean;
   toasts: ToastMessage[];
+  audioQueue: FileItem[];
+  audioIndex: number;
+  audioNodeId: number | null;
 
-  setAuthState: (s: Partial<Pick<AppState, 'authLoading' | 'authEnabled' | 'setupRequired' | 'authenticated' | 'user'>>) => void;
+  setAuthState: (
+    s: Partial<
+      Pick<
+        AppState,
+        | 'authLoading'
+        | 'authEnabled'
+        | 'setupRequired'
+        | 'authenticated'
+        | 'user'
+        | 'elevationRequired'
+        | 'elevated'
+        | 'elevatedUntil'
+        | 'elevationTtlMinutes'
+      >
+    >
+  ) => void;
   setActiveView: (v: ActiveView) => void;
   setMobileSidebarOpen: (open: boolean) => void;
   loadBootstrap: () => Promise<void>;
@@ -157,8 +179,10 @@ interface AppState {
   removeTransfer: (id: string) => void;
   setTransfersMinimized: (min: boolean) => void;
 
-  addToast: (text: string, kind?: ToastMessage['kind']) => void;
+  addToast: (text: string, kind?: ToastMessage['kind'], action?: ToastMessage['action']) => void;
   dismissToast: (id: string) => void;
+  setAudioQueue: (items: FileItem[], index: number, nodeId?: number | null) => void;
+  clearAudioQueue: () => void;
 }
 
 export const useStore = create<AppState>((set, get) => ({
@@ -167,6 +191,10 @@ export const useStore = create<AppState>((set, get) => ({
   setupRequired: false,
   authenticated: false,
   user: null,
+  elevationRequired: false,
+  elevated: false,
+  elevatedUntil: null,
+  elevationTtlMinutes: 15,
 
   activeView: 'explorer',
   mobileSidebarOpen: false,
@@ -198,6 +226,9 @@ export const useStore = create<AppState>((set, get) => ({
   transfers: [],
   transfersMinimized: false,
   toasts: [],
+  audioQueue: [],
+  audioIndex: -1,
+  audioNodeId: null,
 
   setAuthState: (s) => set(s),
   setActiveView: (v) => set({ activeView: v, mobileSidebarOpen: false }),
@@ -459,17 +490,24 @@ export const useStore = create<AppState>((set, get) => ({
     set((state) => ({ transfers: state.transfers.filter((x) => x.id !== id) })),
   setTransfersMinimized: (min) => set({ transfersMinimized: min }),
 
-  addToast: (text, kind = 'info') => {
+  addToast: (text, kind = 'info', action) => {
     const id = generateUUID();
     const lang = get().language;
     const localized = translateDynamic(text, lang);
-    set((state) => ({ toasts: [...state.toasts, { id, kind, text: localized }] }));
-    window.setTimeout(() => {
+    set((state) => ({ toasts: [...state.toasts, { id, kind, text: localized, action }] }));
+    globalThis.setTimeout(() => {
       get().dismissToast(id);
-    }, 3800);
+    }, action ? 7000 : 3800);
   },
   dismissToast: (id) =>
     set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
+  setAudioQueue: (items, index, nodeId) =>
+    set((state) => ({
+      audioQueue: items,
+      audioIndex: index,
+      audioNodeId: nodeId !== undefined ? nodeId : state.activeNodeId,
+    })),
+  clearAudioQueue: () => set({ audioQueue: [], audioIndex: -1, audioNodeId: null }),
 }));
 
 if (typeof window !== 'undefined' && window.matchMedia) {

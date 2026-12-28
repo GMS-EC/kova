@@ -5,8 +5,11 @@ import re
 import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import Lock
 
 _CHANGELOG_VERSION_RE = re.compile(r"^##\s+\[([^\]]+)\]", re.MULTILINE)
+_JWT_SECRET_CACHE: dict[str, str] = {}
+_JWT_SECRET_LOCK = Lock()
 
 
 def get_app_version() -> str:
@@ -64,7 +67,12 @@ class Settings:
     terminal_enabled: bool = False
     webdav_enabled: bool = False
     upload_tmp_ttl_hours: int = 24
-    cookie_name: str = "archivos_session"
+    cookie_name: str = "kova_session"
+    elevation_cookie_name: str = "kova_elevated"
+    elevation_required: bool = True
+    elevation_ttl_minutes: int = 15
+    docker_enabled: bool = False
+    docker_socket: str = "/var/run/docker.sock"
     kova_mode: str = "server"
     agent_token: str = ""
 
@@ -85,6 +93,10 @@ class Settings:
         return self.data_dir / "upload_tmp"
 
     @property
+    def revisions_dir(self) -> Path:
+        return self.data_dir / "revisions"
+
+    @property
     def max_edit_file_bytes(self) -> int:
         return self.max_edit_file_mb * 1024 * 1024
 
@@ -102,20 +114,28 @@ def _load_or_create_jwt_secret(data_dir: Path) -> str:
     if env_secret:
         return env_secret
 
-    data_dir.mkdir(parents=True, exist_ok=True)
-    secret_file = data_dir / ".jwt_secret"
-    if secret_file.exists():
-        existing = secret_file.read_text(encoding="utf-8").strip()
-        if existing:
-            return existing
+    cache_key = str(data_dir)
+    with _JWT_SECRET_LOCK:
+        cached = _JWT_SECRET_CACHE.get(cache_key)
+        if cached:
+            return cached
 
-    generated = secrets.token_hex(32)
-    secret_file.write_text(generated, encoding="utf-8")
-    try:
-        os.chmod(secret_file, 0o600)
-    except OSError:
-        pass
-    return generated
+        data_dir.mkdir(parents=True, exist_ok=True)
+        secret_file = data_dir / ".jwt_secret"
+        if secret_file.exists():
+            existing = secret_file.read_text(encoding="utf-8").strip()
+            if existing:
+                _JWT_SECRET_CACHE[cache_key] = existing
+                return existing
+
+        generated = secrets.token_hex(32)
+        secret_file.write_text(generated, encoding="utf-8")
+        try:
+            os.chmod(secret_file, 0o600)
+        except OSError:
+            pass
+        _JWT_SECRET_CACHE[cache_key] = generated
+        return generated
 
 
 def get_settings() -> Settings:
@@ -124,7 +144,6 @@ def get_settings() -> Settings:
     root_dir = Path(root_dir_raw).expanduser().resolve(strict=False)
     data_dir = Path(data_dir_raw).expanduser().resolve(strict=False)
 
-    data_dir.mkdir(parents=True, exist_ok=True)
     jwt_secret = _load_or_create_jwt_secret(data_dir)
 
     public_url_raw = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
@@ -153,6 +172,10 @@ def get_settings() -> Settings:
         terminal_enabled=_parse_bool(os.environ.get("TERMINAL_ENABLED"), False),
         webdav_enabled=_parse_bool(os.environ.get("WEBDAV_ENABLED"), False),
         upload_tmp_ttl_hours=max(1, int(os.environ.get("UPLOAD_TMP_TTL_HOURS", "24"))),
+        elevation_required=_parse_bool(os.environ.get("ELEVATION_REQUIRED"), True),
+        elevation_ttl_minutes=max(1, min(120, int(os.environ.get("ELEVATION_TTL_MINUTES", "15")))),
+        docker_enabled=_parse_bool(os.environ.get("DOCKER_ENABLED"), False),
+        docker_socket=os.environ.get("DOCKER_SOCKET", "/var/run/docker.sock").strip() or "/var/run/docker.sock",
         kova_mode="agent" if os.environ.get("KOVA_MODE", "server").strip().lower() == "agent" else "server",
         agent_token=os.environ.get("AGENT_TOKEN", "").strip(),
     )

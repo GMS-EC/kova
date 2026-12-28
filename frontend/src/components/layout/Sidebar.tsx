@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
+  Box,
   Check,
   ChevronDown,
   Database,
@@ -16,6 +18,7 @@ import {
   Server,
   Settings,
   Share2,
+  Tag,
   Terminal,
   Trash2,
   X,
@@ -63,10 +66,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
     mobileSidebarOpen,
     authEnabled,
     user,
+    systemInfo,
     setMobileSidebarOpen,
     setActiveNodeId,
     navigateTo,
     setActiveView,
+    setSearchQuery,
+    setSearchResults,
     refreshSidebar,
     addToast,
   } = useStore();
@@ -75,7 +81,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const [dragOverPath, setDragOverPath] = useState<string | null>(null);
   const [serverMenuOpen, setServerMenuOpen] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<{ prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> } | null>(null);
+  const [sidebarTags, setSidebarTags] = useState<{ tag: string; color: string; count: number }[]>([]);
   const serverMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .listTags()
+      .then((res) => {
+        if (active) setSidebarTags(res.tags);
+      })
+      .catch(() => undefined);
+    const onTagsChanged = () => {
+      void api.listTags().then((res) => setSidebarTags(res.tags)).catch(() => undefined);
+    };
+    window.addEventListener('kova:tags-changed', onTagsChanged);
+    return () => {
+      active = false;
+      window.removeEventListener('kova:tags-changed', onTagsChanged);
+    };
+  }, [activeNodeId]);
+
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as unknown as { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> });
+    };
+    const onInstalled = () => setInstallPrompt(null);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
 
   useEffect(() => {
     if (!serverMenuOpen) return;
@@ -98,7 +138,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const activeNode = nodes.find((n) => n.id === activeNodeId) || null;
 
   const handleDragOver = (e: React.DragEvent, path: string) => {
-    if (e.dataTransfer.types.includes('application/x-archivos-paths')) {
+    if (e.dataTransfer.types.includes('application/x-kova-paths')) {
       e.preventDefault();
       setDragOverPath(path);
     }
@@ -107,7 +147,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const handleDrop = (e: React.DragEvent, destPath: string) => {
     e.preventDefault();
     setDragOverPath(null);
-    const raw = e.dataTransfer.getData('application/x-archivos-paths');
+    const raw = e.dataTransfer.getData('application/x-kova-paths');
     if (raw && onDropFilesToPath) {
       try {
         const paths = JSON.parse(raw) as string[];
@@ -382,6 +422,62 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="mt-auto px-3 pb-3 pt-2 border-t border-[var(--border-subtle)] space-y-0.5">
         <button
           type="button"
+          onClick={() => setActiveView('monitor')}
+          className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13.5px] transition-colors ${
+            activeView === 'monitor'
+              ? 'bg-[var(--bg-active)] text-[var(--text-active)] font-semibold'
+              : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)] font-medium'
+          }`}
+        >
+          <Activity className="w-4 h-4 shrink-0" strokeWidth={1.8} />
+          <span className="truncate">{t('Monitor')}</span>
+        </button>
+
+        {isAdmin && systemInfo?.docker_enabled && (
+          <button
+            type="button"
+            onClick={() => setActiveView('docker')}
+            className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13.5px] transition-colors ${
+              activeView === 'docker'
+                ? 'bg-[var(--bg-active)] text-[var(--text-active)] font-semibold'
+                : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)] font-medium'
+            }`}
+          >
+            <Box className="w-4 h-4 shrink-0" strokeWidth={1.8} />
+            <span className="truncate">Docker</span>
+          </button>
+        )}
+
+        {sidebarTags.length > 0 && (
+          <div className="px-2 py-1.5 space-y-1">
+            <p className="text-[10.5px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+              {t('Etiquetas')}
+            </p>
+            <div className="flex flex-wrap gap-1">
+              {sidebarTags.slice(0, 8).map((tg) => (
+                <button
+                  key={tg.tag}
+                  type="button"
+                  onClick={() => {
+                    void api.listTaggedFiles(tg.tag).then((res) => {
+                      setActiveView('explorer');
+                      setSearchQuery(`#${tg.tag}`);
+                      setSearchResults(res.items);
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium text-white hover:opacity-90"
+                  style={{ backgroundColor: tg.color }}
+                >
+                  <Tag className="w-2.5 h-2.5" />
+                  {tg.tag}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <button
+          type="button"
           onClick={() => setActiveView('trash')}
           className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13.5px] transition-colors ${
             activeView === 'trash'
@@ -417,6 +513,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         )}
 
+        {installPrompt && (
+          <button
+            type="button"
+            onClick={() => {
+              void installPrompt.prompt().then(() => setInstallPrompt(null));
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[12.5px] text-[var(--accent)] hover:bg-[var(--bg-active)] transition-colors"
+          >
+            <Download className="w-[15px] h-[15px] shrink-0" strokeWidth={1.8} />
+            <span className="truncate">{t('Instalar app')}</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onOpenSettings}

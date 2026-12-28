@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronRight, Menu, Search, SlidersHorizontal, Upload, X } from 'lucide-react';
+import { ChevronRight, Menu, Search, Shield, ShieldCheck, SlidersHorizontal, Upload, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { useI18n } from '../../i18n';
 import { useStore } from '../../store/useStore';
@@ -14,6 +14,7 @@ interface HeaderProps {
   onUploadFolder: () => void;
   onRemoteDownload: () => void;
   onOpenCommandPalette?: () => void;
+  onToggleElevation?: () => void;
   onDropFilesToPath: (destPath: string, paths: string[]) => void;
 }
 
@@ -25,22 +26,45 @@ export const Header: React.FC<HeaderProps> = ({
   onUploadFolder,
   onRemoteDownload,
   onOpenCommandPalette,
+  onToggleElevation,
   onDropFilesToPath,
 }) => {
   const {
     breadcrumbs,
     currentPath,
-    systemInfo,
-    selectedPaths,
     searchQuery,
+    user,
+    elevationRequired,
+    elevated,
+    elevatedUntil,
+    setAuthState,
     setSearchQuery,
     setSearchResults,
     setMobileSidebarOpen,
     navigateTo,
     refreshDir,
-    clearSelection,
     addToast,
   } = useStore();
+  const [remainingMin, setRemainingMin] = useState<number>(0);
+
+  useEffect(() => {
+    if (!elevated || !elevatedUntil) {
+      setRemainingMin(0);
+      return;
+    }
+    const update = () => {
+      const diff = elevatedUntil - Math.floor(Date.now() / 1000);
+      if (diff <= 0) {
+        setRemainingMin(0);
+        setAuthState({ elevated: false, elevatedUntil: null });
+      } else {
+        setRemainingMin(Math.ceil(diff / 60));
+      }
+    };
+    update();
+    const id = window.setInterval(update, 15000);
+    return () => window.clearInterval(id);
+  }, [elevated, elevatedUntil, setAuthState]);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [editingPath, setEditingPath] = useState(false);
@@ -60,8 +84,8 @@ export const Header: React.FC<HeaderProps> = ({
       setSearchOpen(true);
       window.setTimeout(() => searchInputRef.current?.focus(), 30);
     };
-    window.addEventListener('archivos:focus-search', onFocusSearch);
-    return () => window.removeEventListener('archivos:focus-search', onFocusSearch);
+    window.addEventListener('kova:focus-search', onFocusSearch);
+    return () => window.removeEventListener('kova:focus-search', onFocusSearch);
   }, []);
 
   useEffect(() => {
@@ -147,7 +171,7 @@ export const Header: React.FC<HeaderProps> = ({
                     type="button"
                     onClick={() => void navigateTo(crumb.path)}
                     onDragOver={(e) => {
-                      if (e.dataTransfer.types.includes('application/x-archivos-paths')) {
+                      if (e.dataTransfer.types.includes('application/x-kova-paths')) {
                         e.preventDefault();
                         setDragOverCrumb(crumb.path);
                       }
@@ -156,7 +180,7 @@ export const Header: React.FC<HeaderProps> = ({
                     onDrop={(e) => {
                       e.preventDefault();
                       setDragOverCrumb(null);
-                      const raw = e.dataTransfer.getData('application/x-archivos-paths');
+                      const raw = e.dataTransfer.getData('application/x-kova-paths');
                       if (raw) {
                         try {
                           const paths = JSON.parse(raw) as string[];
@@ -320,6 +344,26 @@ export const Header: React.FC<HeaderProps> = ({
             <kbd className="hidden lg:inline-block font-mono text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-sidebar)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
               Ctrl F
             </kbd>
+          </button>
+        )}
+
+        {onToggleElevation && elevationRequired && user?.role === 'admin' && (
+          <button
+            type="button"
+            onClick={onToggleElevation}
+            title={
+              elevated
+                ? t('Modo elevado activo ({min} min restantes). Haz clic para desactivar', { min: remainingMin })
+                : t('Activar modo elevado (root)')
+            }
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer ${
+              elevated
+                ? 'border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-400 hover:bg-amber-500/25'
+                : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+            }`}
+          >
+            {elevated ? <ShieldCheck className="w-3.5 h-3.5" /> : <Shield className="w-3.5 h-3.5" />}
+            {elevated && <span className="hidden sm:inline font-mono text-[11px]">root · {remainingMin}m</span>}
           </button>
         )}
 

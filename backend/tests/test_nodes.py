@@ -52,6 +52,8 @@ def test_nodes_crud_admin_and_token_hidden(env_setup):
         assert data["token"] in data["docker_compose"]
         assert '"8909:8909"' in data["docker_compose"]
         assert "PORT=8909" in data["docker_compose"]
+        assert "kova_agent_data:/app/data" in data["docker_compose"]
+        assert "volumes:\n  kova_agent_data:" in data["docker_compose"]
         assert "KOVA_MODE=agent" in data["env_file"]
         assert f"AGENT_TOKEN={data['token']}" in data["env_file"]
         assert "PORT=8909" in data["env_file"]
@@ -275,3 +277,247 @@ def test_user_allowed_nodes_and_audit_limits(env_setup):
         assert csv_res.status_code == 200
         csv_lines = [ln for ln in csv_res.text.splitlines() if ln.strip()]
         assert len(csv_lines) >= 61
+
+
+def test_agent_allowed_paths_enforcement_and_forwarding(env_setup, monkeypatch: pytest.MonkeyPatch):
+    import json
+    from app.routers import nodes as nodes_router
+
+    root = env_setup["root_dir"]
+    allowed_dir = root / "allowed_zone"
+    forbidden_dir = root / "forbidden_zone"
+    allowed_dir.mkdir(parents=True, exist_ok=True)
+    forbidden_dir.mkdir(parents=True, exist_ok=True)
+    (allowed_dir / "ok.txt").write_text("ok", encoding="utf-8")
+    (forbidden_dir / "secret.txt").write_text("secret", encoding="utf-8")
+
+    # 1. En modo agente, las peticiones con X-Kova-Forwarded-Paths quedan confinadas
+    monkeypatch.setenv("KOVA_MODE", "agent")
+    monkeypatch.setenv("AGENT_TOKEN", "zone-agent-tok")
+    headers = {
+        "X-Kova-Agent-Token": "zone-agent-tok",
+        "X-Kova-Forwarded-Role": "editor",
+        "X-Kova-Forwarded-User": "bob",
+        "X-Kova-Forwarded-Paths": json.dumps([str(allowed_dir)]),
+    }
+    with TestClient(app) as client:
+        ok_list = client.get("/api/fs/list", params={"path": str(allowed_dir)}, headers=headers)
+        assert ok_list.status_code == 200
+        assert any(i["name"] == "ok.txt" for i in ok_list.json()["items"])
+
+        denied_list = client.get("/api/fs/list", params={"path": str(forbidden_dir)}, headers=headers)
+        assert denied_list.status_code == 403
+
+        denied_mkdir = client.post(
+            "/api/fs/mkdir",
+            json={"parent_path": str(forbidden_dir), "name": "hack"},
+            headers=headers,
+        )
+        assert denied_mkdir.status_code == 403
+
+    # 2. En modo server, proxy_http_to_node reenvía X-Kova-Forwarded-Paths para usuarios no-admin
+    monkeypatch.setenv("KOVA_MODE", "server")
+    monkeypatch.setenv("AGENT_TOKEN", "")
+    nodes_router._proxy_client = None
+    with TestClient(app) as admin_client:
+        _setup_admin(admin_client)
+        node_res = admin_client.post(
+            "/api/nodes",
+            json={"name": "ZONE-NODE", "url": "http://192.168.1.77:8909", "token": "zone-tok"},
+        )
+        node_id = node_res.json()["node"]["id"]
+        u_res = admin_client.post(
+            "/api/users",
+            json={
+                "username": "bob",
+                "password": "Password123!",
+                "role": "editor",
+                "allowed_paths": [str(allowed_dir)],
+                "allowed_nodes": [node_id],
+            },
+        )
+        assert u_res.status_code == 200
+
+        with TestClient(app) as bob_client:
+            assert bob_client.post("/api/auth/login", json={"username": "bob", "password": "Password123!"}).status_code == 200
+
+            mock_res = MagicMock()
+            mock_res.status_code = 200
+            mock_res.headers = {"content-type": "application/json"}
+
+            async def _aiter_raw():
+                yield b'{"ok":true}'
+
+            mock_res.aiter_raw = _aiter_raw
+            mock_res.aclose = AsyncMock()
+
+            mock_client = MagicMock()
+            mock_client.is_closed = False
+            mock_client.build_request = MagicMock(return_value=MagicMock())
+            mock_client.send = AsyncMock(return_value=mock_res)
+            mock_client.aclose = AsyncMock()
+
+            nodes_router._proxy_client = None
+            with patch("app.routers.nodes.httpx.AsyncClient", return_value=mock_client):
+                proxied = bob_client.get(
+                    "/api/system/info",
+                    headers={"X-Kova-Node": str(node_id)},
+                )
+                assert proxied.status_code == 200
+                fwd_headers = mock_client.build_request.call_args.kwargs["headers"]
+                assert fwd_headers["X-Kova-Forwarded-Role"] == "editor"
+                assert json.loads(fwd_headers["X-Kova-Forwarded-Paths"]) == [str(allowed_dir)]
+            nodes_router._proxy_client = None
+
+
+def test_cross_server_transfer_permissions_and_upload(env_setup):
+    import asyncio
+    from app.routers import nodes as nodes_router
+    from app.tasks import task_manager
+
+    root = env_setup["root_dir"]
+    src_file = root / "hello.txt"
+    assert src_file.is_file()
+
+    with TestClient(app) as admin_client:
+        _setup_admin(admin_client)
+        node_res = admin_client.post(
+            "/api/nodes",
+            json={"name": "REMOTE-01", "url": "http://192.168.1.88:8909", "token": "rem-tok"},
+        )
+        node_id = node_res.json()["node"]["id"]
+
+        # Usuario sin acceso al nodo destino recibe 403
+        admin_client.post(
+            "/api/users",
+            json={
+                "username": "charlie",
+                "password": "Password123!",
+                "role": "editor",
+                "allowed_paths": [str(root)],
+                "allowed_nodes": [],
+            },
+        )
+        with TestClient(app) as charlie_client:
+            assert charlie_client.post(
+                "/api/auth/login",
+                json={"username": "charlie", "password": "Password123!"},
+            ).status_code == 200
+            denied = charlie_client.post(
+                "/api/nodes/transfer",
+                json={
+                    "source_node_id": None,
+                    "source_paths": [str(src_file)],
+                    "dest_node_id": node_id,
+                    "dest_dir": "/host/tmp",
+                    "mode": "copy",
+                },
+            )
+            assert denied.status_code == 403
+
+        # Admin lanza transferencia local -> agente remoto (mockeando httpx upload)
+        mock_up = MagicMock()
+        mock_up.status_code = 200
+        mock_up.raise_for_status = MagicMock()
+        mock_client = MagicMock()
+        mock_client.is_closed = False
+        mock_client.post = AsyncMock(return_value=mock_up)
+
+        nodes_router._proxy_client = mock_client
+        try:
+            payload = nodes_router.NodeTransferPayload(
+                source_node_id=None,
+                source_paths=[str(src_file)],
+                dest_node_id=node_id,
+                dest_dir="/host/tmp",
+                mode="copy",
+            )
+            task = task_manager.create_task("node_transfer", "test transfer")
+            user = {"id": 1, "username": "admin", "role": "admin", "allowed_paths": [], "allowed_nodes": []}
+            dst_node = nodes_router.get_active_node(node_id)
+            asyncio.run(nodes_router._run_node_transfer(task.id, payload, user, True, None, dst_node))
+            assert task.status == "completed", task.error
+            assert task.progress == 100.0
+            mock_client.post.assert_called_once()
+            call_args = mock_client.post.call_args
+            assert call_args.args[0] == "http://192.168.1.88:8909/api/fs/upload"
+            assert call_args.kwargs["headers"]["X-Kova-Agent-Token"] == "rem-tok"
+        finally:
+            nodes_router._proxy_client = None
+
+
+def test_remote_backup_job_uploads_to_agent(env_setup):
+    root = env_setup["root_dir"]
+    src_file = root / "hello.txt"
+
+    with TestClient(app) as client:
+        _setup_admin(client)
+        node_res = client.post(
+            "/api/nodes",
+            json={"name": "BK-NODE", "url": "http://192.168.1.90:8909", "token": "bk-tok"},
+        )
+        node_id = node_res.json()["node"]["id"]
+
+        created = client.post(
+            "/api/backups",
+            json={
+                "name": "Remote Hello",
+                "source_path": str(src_file),
+                "destination_path": "/host/backups",
+                "schedule": "daily",
+                "dest_node_id": node_id,
+            },
+        )
+        assert created.status_code == 200, created.text
+        job_id = created.json()["job"]["id"]
+        assert created.json()["job"]["dest_node_id"] == node_id
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.raise_for_status = MagicMock()
+        mock_http = MagicMock()
+        mock_http.__enter__ = MagicMock(return_value=mock_http)
+        mock_http.__exit__ = MagicMock(return_value=False)
+        mock_http.post = MagicMock(return_value=mock_resp)
+
+        with patch("app.routers.backups.httpx.Client", return_value=mock_http):
+            ran = client.post(f"/api/backups/{job_id}/run")
+            assert ran.status_code == 200, ran.text
+            assert ran.json()["destination"].startswith("BK-NODE:/host/backups/")
+            mock_http.post.assert_called_once()
+            assert mock_http.post.call_args.args[0] == "http://192.168.1.90:8909/api/fs/upload"
+            assert mock_http.post.call_args.kwargs["headers"]["X-Kova-Agent-Token"] == "bk-tok"
+            assert mock_http.post.call_args.kwargs["headers"]["X-Kova-Forwarded-Role"] == "admin"
+
+        # Backup creado por un editor debe propagar rol 'editor' y allowed_paths, nunca 'admin'
+        client.post(
+            "/api/users",
+            json={
+                "username": "bkeditor",
+                "password": "Password123!",
+                "role": "editor",
+                "allowed_paths": [str(root)],
+                "allowed_nodes": [node_id],
+            },
+        )
+        with TestClient(app) as ed_client:
+            assert ed_client.post("/api/auth/login", json={"username": "bkeditor", "password": "Password123!"}).status_code == 200
+            ed_job = ed_client.post(
+                "/api/backups",
+                json={
+                    "name": "Editor Remote BK",
+                    "source_path": str(src_file),
+                    "destination_path": str(root),
+                    "schedule": "daily",
+                    "dest_node_id": node_id,
+                },
+            )
+            assert ed_job.status_code == 200, ed_job.text
+            ed_job_id = ed_job.json()["job"]["id"]
+            mock_http.post.reset_mock()
+            with patch("app.routers.backups.httpx.Client", return_value=mock_http):
+                ed_ran = ed_client.post(f"/api/backups/{ed_job_id}/run")
+                assert ed_ran.status_code == 200, ed_ran.text
+                hdrs = mock_http.post.call_args.kwargs["headers"]
+                assert hdrs["X-Kova-Forwarded-Role"] == "editor"
+                assert "X-Kova-Forwarded-Paths" in hdrs

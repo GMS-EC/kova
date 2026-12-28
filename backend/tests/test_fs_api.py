@@ -1066,3 +1066,55 @@ def test_public_url_single_and_admin_recovery(tmp_path: Path, monkeypatch: pytes
         assert tc.post("/api/auth/login", json={"username": "carlos", "password": "newpassword"}).status_code == 200
         assert tc.post(f"/api/users/{uid}/reset-2fa").status_code == 403
         assert tc.delete(f"/api/users/{uid}/passkeys").status_code == 403
+
+
+def test_file_revisions_history_and_restore(client) -> None:
+    tc, root = client
+    note = root / "config.conf"
+    note.write_text("v1=true\n", encoding="utf-8")
+
+    # Guardar v2 crea revisión de v1
+    assert tc.put("/api/fs/content", json={"path": str(note), "content": "v2=true\n"}).status_code == 200
+    # Guardar v3 crea revisión de v2
+    assert tc.put("/api/fs/content", json={"path": str(note), "content": "v3=true\n"}).status_code == 200
+
+    revs_res = tc.get("/api/fs/revisions", params={"path": str(note)})
+    assert revs_res.status_code == 200, revs_res.text
+    revs = revs_res.json()["revisions"]
+    assert len(revs) == 2
+
+    # La revisión más antigua debe contener v1
+    oldest_id = revs[-1]["id"]
+    rev_detail = tc.get(f"/api/fs/revisions/{oldest_id}")
+    assert rev_detail.status_code == 200
+    assert rev_detail.json()["content"] == "v1=true\n"
+
+    restored = tc.post(f"/api/fs/revisions/{oldest_id}/restore")
+    assert restored.status_code == 200
+    assert restored.json()["content"] == "v1=true\n"
+    assert note.read_text(encoding="utf-8") == "v1=true\n"
+
+
+def test_file_tags_crud_and_filter(client) -> None:
+    tc, root = client
+    doc = root / "report.txt"
+    doc.write_text("data", encoding="utf-8")
+
+    assign = tc.post("/api/tags/assign", json={"path": str(doc), "tag": "Trabajo", "color": "#2563EB"})
+    assert assign.status_code == 200, assign.text
+
+    tags_list = tc.get("/api/tags")
+    assert tags_list.status_code == 200
+    assert any(t["tag"] == "Trabajo" and t["count"] == 1 for t in tags_list.json()["tags"])
+
+    path_tags = tc.get("/api/tags/path", params={"path": str(doc)})
+    assert path_tags.status_code == 200
+    assert path_tags.json()["tags"][0]["tag"] == "Trabajo"
+
+    filtered = tc.get("/api/tags/files", params={"tag": "Trabajo"})
+    assert filtered.status_code == 200
+    assert any(it["name"] == "report.txt" for it in filtered.json()["items"])
+
+    rm = tc.request("DELETE", "/api/tags/assign", json={"path": str(doc), "tag": "Trabajo"})
+    assert rm.status_code == 200
+    assert tc.get("/api/tags").json()["tags"] == []

@@ -12,9 +12,9 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import get_app_version, get_settings
 from .database import init_db
-from .routers import auth, backups, fs, logs_ws, media, nodes, passkeys, search_index, shares, ssh_ws, system, trash, uploads, users, watch_ws, webdav
+from .routers import auth, backups, docker_ctl, fs, logs_ws, media, nodes, passkeys, search_index, shares, ssh_ws, system, tags, trash, uploads, users, watch_ws, webdav
 from .routers.backups import run_due_backups_and_alerts
-from .routers.nodes import parse_node_id, proxy_http_to_node
+from .routers.nodes import close_proxy_client, parse_node_id, proxy_http_to_node
 from .routers.trash import purge_expired_trash
 from .routers.uploads import cleanup_stale_uploads
 from .security import get_current_user_optional
@@ -34,6 +34,8 @@ PROXYABLE_PREFIXES = (
     "/api/media/",
     "/api/trash",
     "/api/tasks",
+    "/api/tags",
+    "/api/docker/",
 )
 
 
@@ -71,6 +73,7 @@ async def lifespan(_app: FastAPI):
     settings.thumbnails_dir.mkdir(parents=True, exist_ok=True)
     settings.trash_dir.mkdir(parents=True, exist_ok=True)
     settings.upload_tmp_dir.mkdir(parents=True, exist_ok=True)
+    settings.revisions_dir.mkdir(parents=True, exist_ok=True)
     init_db()
     task_manager.set_loop(asyncio.get_running_loop())
     cleanup_task = asyncio.create_task(_periodic_cleanup_loop())
@@ -80,6 +83,7 @@ async def lifespan(_app: FastAPI):
         cleanup_task.cancel()
         with suppress(asyncio.CancelledError):
             await cleanup_task
+        await close_proxy_client()
 
 
 app = FastAPI(title="Kova", version=get_app_version(), lifespan=lifespan)
@@ -164,6 +168,8 @@ app.include_router(logs_ws.router)
 app.include_router(watch_ws.router)
 app.include_router(ssh_ws.router)
 app.include_router(webdav.router)
+app.include_router(tags.router)
+app.include_router(docker_ctl.router)
 app.include_router(tasks_router)
 
 _static_dir = _resolve_static_dir()

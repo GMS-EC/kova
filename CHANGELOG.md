@@ -4,6 +4,36 @@ Todos los cambios notables de **Kova** se documentan en este archivo.
 
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y este proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.1.0] - 2026-12-28
+
+### Añadido
+- **Modo elevado (`root` / `sudo`) en la aplicación:** protección de rutas críticas del sistema (`/etc`, `/boot`, `/usr`, `/lib`, `/lib64`, `/bin`, `/sbin`, `/var`, `/root`, `/sys`, `/proc`, tanto en `/` como bajo `/host/`) y de `chown`. Solicita confirmar contraseña de administrador (con 2FA si está activo) o **Passkey / biometría (WebAuthn)** mediante cookie `HttpOnly` temporal (`ELEVATION_REQUIRED`, `ELEVATION_TTL_MINUTES`), reintentando automáticamente la acción original tras `428`, con indicador y botón de activar/desactivar en la cabecera.
+- **Gestor de sesiones activas:** tabla `user_sessions` en SQLite con seguimiento por dispositivo/IP y última actividad, visible en **Ajustes → Seguridad** con opciones para cerrar una sesión individual o cerrar todas las demás sesiones remotas.
+- **Monitor de recursos en vivo:** endpoint `GET /api/system/metrics` (con `psutil`, proxeable a nodos remotos) y vista **Monitor** en la barra lateral con CPU, carga media, RAM, Swap, velocidad de red en vivo, temperaturas y gráficas SVG en tiempo real.
+- **Transferencia directa entre servidores:** endpoint `POST /api/nodes/transfer` ejecutado en segundo plano con progreso en `TransferWidget` (local ↔ agente y agente ↔ agente) y selector de servidor destino en la vista dividida (*Split View*).
+- **Comparador de archivos (*Diff Viewer*):** nuevo modal con algoritmo LCS por líneas, vistas unificada y lado a lado, botón para invertir orden y estadísticas (`+N / -M`), accesible al seleccionar exactamente 2 archivos.
+- **Vista previa Markdown y validación JSON/YAML:** selector `Código | Dividido | Vista previa` seguro (escape HTML anti-XSS) para archivos `.md`/`.markdown`, badge de validez de sintaxis para `.json`/`.yml`/`.yaml` y botón **Formatear** para `.json` en CodeMirror.
+- **Botón "Deshacer" (Undo) en notificaciones:** permite revertir directamente desde el toast el movimiento a la papelera y el renombrado de elementos.
+- **Historial de revisiones en el editor:** guarda automáticamente las últimas 10 versiones de cada archivo editado en `DATA_DIR/revisions` y permite consultarlas y restaurarlas desde el botón **Historial** en CodeMirror.
+- **Etiquetas (tags) sobre archivos y carpetas:** asignación de etiquetas con color desde el menú contextual y filtro rápido desde la barra lateral.
+- **Mini-reproductor de audio continuo:** barra flotante con cola de reproducción de la carpeta actual (play/pausa, anterior/siguiente, progreso y avance automático) mientras navegas por otras carpetas.
+- **Salud S.M.A.R.T. de discos:** consulta opcional mediante `smartctl` (`GET /api/system/smart`) integrada en **Monitor** (compatible con nodos remotos).
+- **Vista ligera de contenedores Docker (opcional):** activable con `DOCKER_ENABLED=true` y `DOCKER_SOCKET` para listar contenedores, ver logs y ejecutar `start`/`stop`/`restart` (requiere admin y modo elevado) tanto en local como en nodos remotos.
+- **Backups programados hacia nodos remotos:** selector opcional de servidor destino (`dest_node_id`) en **Ajustes → Backups** para enviar copias automáticas a un `kova-agent`.
+- **Exportación de configuración de Kova:** descarga de snapshot consistente SQLite (`VACUUM INTO`) desde **Ajustes → Backups** (`GET /api/system/export-db`).
+- **Tests automáticos de frontend:** suite con **Vitest** (`npm test`) cubriendo utilidades, cliente API, store, PWA, editor y diff, integrada en `.github/workflows/ci.yml`.
+
+### Cambiado
+- **Optimización del bundle frontend:** `SettingsModal` cargado con `lazy()` y separación de `vendor-react` / `vendor-icons` en `vite.config.ts` para acelerar la carga inicial.
+- **Volúmenes nombrados de Docker:** `docker-compose.yml`, la plantilla generada para `kova-agent` y `README.md` ahora usan `kova_data:/app/data` y `kova_agent_data:/app/data` en lugar de `./data:/app/data`, manteniendo acceso completo a `/host` sin bloquear la eliminación de proyectos en gestores como Arcane.
+- **Rendimiento:** caché en memoria de `.jwt_secret` en `config.py` (evita I/O de disco en cada petición HTTP) y reutilización de un cliente `httpx.AsyncClient` compartido con pool de conexiones en el proxy multi-servidor (cerrado en `lifespan`).
+- **PWA mejorada:** `sw.js` actualizado a `kova-shell-v3` con estrategia *network-first* para navegación (evita HTML obsoleto tras actualizar Docker) y botón **Instalar app** en la barra lateral cuando el navegador ofrece instalación.
+- **Soporte de IP real tras proxy inverso:** `uvicorn` en `Dockerfile` ahora arranca con `--proxy-headers` y `--forwarded-allow-ips` configurable mediante `FORWARDED_ALLOW_IPS`.
+
+### Seguridad
+- **`chown` restringido solo a administradores:** `POST /api/fs/chown` ahora exige `require_admin` (y modo elevado), y la sección de propietario/grupo en la interfaz solo se muestra a administradores.
+- **Restricción de carpetas en nodos remotos:** propagación de `allowed_paths` mediante `X-Kova-Forwarded-Paths` en peticiones HTTP y WebSocket hacia `kova-agent` para confinar a usuarios no-admin.
+
 ## [1.0.0] - 2026-12-28
 
 Primera versión estable de **Kova**, explorador de archivos web y panel de administración para servidores Linux.
