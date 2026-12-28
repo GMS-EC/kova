@@ -724,13 +724,11 @@ function MainApp() {
       <Sidebar
         onOpenAddLocation={() => setShowAddLocation(true)}
         onOpenSettings={() => setShowSettings(true)}
-        onOpenSshTerminal={() => {
-          if (!systemInfo?.terminal_enabled) {
-            addToast(t('Activa TERMINAL_ENABLED=true en .env para usar la terminal SSH'), 'info');
-            return;
-          }
-          setTerminalState({ cwd: currentPath || systemInfo?.root_dir || '' });
-        }}
+        onOpenSshTerminal={
+          systemInfo?.terminal_enabled
+            ? () => setTerminalState({ cwd: currentPath || systemInfo.root_dir || '' })
+            : undefined
+        }
         onAnalyzeDiskUsage={(path) => {
           setDiskUsagePath(path);
           setActiveView('disk-usage');

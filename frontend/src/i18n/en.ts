@@ -320,7 +320,6 @@ export const EN = {
   'Admin': 'Admin',
   'Remoto': 'Remote',
   'Accesos': 'Bookmarks',
-  'Activa TERMINAL_ENABLED=true en .env para usar la terminal SSH': 'Set TERMINAL_ENABLED=true in .env to use the SSH terminal',
   'archivo': 'file',
   'archivos': 'files',
   'Cargando carpeta...': 'Loading folder...',
