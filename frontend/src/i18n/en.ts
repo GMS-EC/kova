@@ -770,6 +770,8 @@ export const EN = {
   'Nuevo token (opcional, vacío mantiene el actual)': 'New token (optional, leave empty to keep current)',
   'Servidor actualizado': 'Server updated',
   'No se pudo actualizar el servidor': 'Could not update server',
+  'Cambiar a modo claro': 'Switch to light mode',
+  'Cambiar a modo oscuro': 'Switch to dark mode',
   'No se pudieron cargar los subtítulos': 'Could not load subtitles',
   'Copiar QR': 'Copy QR',
   'Descargar QR': 'Download QR',

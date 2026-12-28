@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Check,
+  ChevronDown,
   Database,
   Download,
   FileText,
@@ -72,6 +74,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const { t } = useI18n();
 
   const [dragOverPath, setDragOverPath] = useState<string | null>(null);
+  const [serverMenuOpen, setServerMenuOpen] = useState(false);
+  const serverMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!serverMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (serverMenuRef.current && !serverMenuRef.current.contains(e.target as Node)) {
+        setServerMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setServerMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [serverMenuOpen]);
+
+  const activeNode = nodes.find((n) => n.id === activeNodeId) || null;
 
   const handleDragOver = (e: React.DragEvent, path: string) => {
     if (e.dataTransfer.types.includes('application/x-archivos-paths')) {
@@ -136,26 +160,70 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {nodes.length > 0 && (
-          <div className="mb-3 px-1">
-            <div className="relative flex items-center">
-              <Server className="w-3.5 h-3.5 text-[var(--accent)] absolute left-2.5 pointer-events-none" />
-              <select
-                aria-label={t('Cambiar servidor')}
-                value={activeNodeId === null ? '' : String(activeNodeId)}
-                onChange={(e) => {
-                  const raw = e.target.value;
-                  void setActiveNodeId(raw ? Number(raw) : null);
-                }}
-                className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[12.5px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)] cursor-pointer truncate"
-              >
-                <option value="">{t('Servidor local')}</option>
-                {nodes.map((n) => (
-                  <option key={n.id} value={String(n.id)}>
-                    {n.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div className="mb-3 px-1 relative" ref={serverMenuRef}>
+            <button
+              type="button"
+              aria-label={t('Cambiar servidor')}
+              aria-expanded={serverMenuOpen}
+              onClick={() => setServerMenuOpen((v) => !v)}
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--border-menu)] text-[12.5px] font-medium text-[var(--text-primary)] transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <Server className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                <span className="truncate">{activeNode ? activeNode.name : t('Servidor local')}</span>
+              </span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0 transition-transform ${
+                  serverMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {serverMenuOpen && (
+              <div className="absolute left-1 right-1 top-full mt-1.5 z-40 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-menu)] menu-shadow py-1 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setServerMenuOpen(false);
+                    if (activeNodeId !== null) void setActiveNodeId(null);
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 text-left text-[12.5px] transition-colors cursor-pointer ${
+                    activeNodeId === null
+                      ? 'bg-[var(--bg-active)] text-[var(--text-active)] font-semibold'
+                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <span className="truncate">{t('Servidor local')}</span>
+                  {activeNodeId === null && <Check className="w-3.5 h-3.5 shrink-0" />}
+                </button>
+                {nodes.map((n) => {
+                  const isSelected = activeNodeId === n.id;
+                  return (
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={() => {
+                        setServerMenuOpen(false);
+                        if (!isSelected) void setActiveNodeId(n.id);
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 text-left text-[12.5px] transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-[var(--bg-active)] text-[var(--text-active)] font-semibold'
+                          : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate">{n.name}</span>
+                        <span className="block truncate font-mono text-[10.5px] text-[var(--text-secondary)] font-normal">
+                          {n.url}
+                        </span>
+                      </span>
+                      {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 

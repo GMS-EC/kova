@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Fingerprint, ShieldCheck } from 'lucide-react';
+import { Fingerprint, Moon, ShieldCheck, Sun } from 'lucide-react';
 import { api } from '../../api/client';
 import { useI18n } from '../../i18n';
 import { useStore } from '../../store/useStore';
@@ -23,6 +23,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [passkeyLoading, setPasskeyLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const addToast = useStore((s) => s.addToast);
+  const darkMode = useStore((s) => s.darkMode);
+  const setDarkMode = useStore((s) => s.setDarkMode);
   const { lang, setLang, t } = useI18n();
   const webauthnOk = isWebAuthnSupported();
 
@@ -76,21 +78,32 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[var(--bg-sidebar)] px-4 relative">
-      <div className="absolute top-4 right-4 inline-flex items-center p-0.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-menu)] text-[11.5px] font-medium">
+      <div className="absolute top-4 right-4 flex items-center gap-2">
         <button
           type="button"
-          onClick={() => setLang('es')}
-          className={`px-2.5 py-1 rounded-full transition-colors ${lang === 'es' ? 'bg-[var(--primary)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}
+          onClick={() => setDarkMode(!darkMode)}
+          title={darkMode ? t('Cambiar a modo claro') : t('Cambiar a modo oscuro')}
+          aria-label={darkMode ? t('Cambiar a modo claro') : t('Cambiar a modo oscuro')}
+          className="p-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-menu)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
         >
-          ES
+          {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
         </button>
-        <button
-          type="button"
-          onClick={() => setLang('en')}
-          className={`px-2.5 py-1 rounded-full transition-colors ${lang === 'en' ? 'bg-[var(--primary)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}
-        >
-          EN
-        </button>
+        <div className="inline-flex items-center p-0.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-menu)] text-[11.5px] font-medium">
+          <button
+            type="button"
+            onClick={() => setLang('es')}
+            className={`px-2.5 py-1 rounded-full transition-colors ${lang === 'es' ? 'bg-[var(--primary)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}
+          >
+            ES
+          </button>
+          <button
+            type="button"
+            onClick={() => setLang('en')}
+            className={`px-2.5 py-1 rounded-full transition-colors ${lang === 'en' ? 'bg-[var(--primary)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}
+          >
+            EN
+          </button>
+        </div>
       </div>
       <div className="w-full max-w-sm bg-[var(--bg-elevated)] border border-[var(--border-menu)] rounded-2xl p-7 menu-shadow">
         <div className="flex flex-col items-center text-center mb-6">

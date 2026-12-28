@@ -1,5 +1,5 @@
-const CACHE_NAME = 'kova-shell-v1';
-const SHELL_URLS = ['/', '/manifest.webmanifest', '/favicon.svg'];
+const CACHE_NAME = 'kova-shell-v2';
+const SHELL_URLS = ['/', '/manifest.webmanifest', '/favicon.svg', '/pwa-192.png', '/pwa-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

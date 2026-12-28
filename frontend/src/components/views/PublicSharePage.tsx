@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Download, File, Folder, Upload } from 'lucide-react';
+import { CheckCircle2, Download, File, Folder, Moon, Sun, Upload } from 'lucide-react';
 import { useI18n } from '../../i18n';
+import { useStore } from '../../store/useStore';
 import { formatBytes, formatDateSpanish } from '../../utils/format';
 import { ErrorPage, type ErrorVariant } from './ErrorPage';
 
@@ -47,6 +48,8 @@ interface PublicSharePageProps {
 
 export const PublicSharePage: React.FC<PublicSharePageProps> = ({ token }) => {
   const { lang, setLang, t } = useI18n();
+  const darkMode = useStore((s) => s.darkMode);
+  const setDarkMode = useStore((s) => s.setDarkMode);
   const [info, setInfo] = useState<PublicShareInfo | null>(null);
   const [subpath, setSubpath] = useState('');
   const [password, setPassword] = useState('');
@@ -136,29 +139,40 @@ export const PublicSharePage: React.FC<PublicSharePageProps> = ({ token }) => {
   };
 
   const langToggle = (
-    <div className="fixed top-4 right-4 z-10 inline-flex items-center rounded-lg border border-[var(--border-menu)] bg-[var(--bg-elevated)] p-0.5 text-[11.5px] font-semibold">
+    <div className="fixed top-4 right-4 z-10 flex items-center gap-2">
       <button
         type="button"
-        onClick={() => setLang('es')}
-        className={`px-2 py-1 rounded-md transition-colors ${
-          lang === 'es'
-            ? 'bg-[var(--bg-active)] text-[var(--text-active)]'
-            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-        }`}
+        onClick={() => setDarkMode(!darkMode)}
+        title={darkMode ? t('Cambiar a modo claro') : t('Cambiar a modo oscuro')}
+        aria-label={darkMode ? t('Cambiar a modo claro') : t('Cambiar a modo oscuro')}
+        className="p-1.5 rounded-lg border border-[var(--border-menu)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
       >
-        ES
+        {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
       </button>
-      <button
-        type="button"
-        onClick={() => setLang('en')}
-        className={`px-2 py-1 rounded-md transition-colors ${
-          lang === 'en'
-            ? 'bg-[var(--bg-active)] text-[var(--text-active)]'
-            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-        }`}
-      >
-        EN
-      </button>
+      <div className="inline-flex items-center rounded-lg border border-[var(--border-menu)] bg-[var(--bg-elevated)] p-0.5 text-[11.5px] font-semibold">
+        <button
+          type="button"
+          onClick={() => setLang('es')}
+          className={`px-2 py-1 rounded-md transition-colors ${
+            lang === 'es'
+              ? 'bg-[var(--bg-active)] text-[var(--text-active)]'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          ES
+        </button>
+        <button
+          type="button"
+          onClick={() => setLang('en')}
+          className={`px-2 py-1 rounded-md transition-colors ${
+            lang === 'en'
+              ? 'bg-[var(--bg-active)] text-[var(--text-active)]'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          EN
+        </button>
+      </div>
     </div>
   );
 

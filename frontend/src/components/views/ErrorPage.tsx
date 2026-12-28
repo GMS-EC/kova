@@ -1,6 +1,7 @@
 import React from 'react';
-import { ArrowLeft, Ban, Clock, FileQuestion, FileX, RefreshCw, Unlink } from 'lucide-react';
+import { ArrowLeft, Ban, Clock, FileQuestion, FileX, Moon, RefreshCw, Sun, Unlink } from 'lucide-react';
 import { useI18n, type TranslationKey } from '../../i18n';
+import { useStore } from '../../store/useStore';
 
 export type ErrorVariant =
   | 'expired'
@@ -80,6 +81,8 @@ export const ErrorPage: React.FC<ErrorPageProps> = ({
   onRetry,
 }) => {
   const { lang, setLang, t } = useI18n();
+  const darkMode = useStore((s) => s.darkMode);
+  const setDarkMode = useStore((s) => s.setDarkMode);
   const info = META[variant];
   const Icon = info.icon;
   const displayCode = statusCode ? String(statusCode) : info.code;
@@ -91,29 +94,40 @@ export const ErrorPage: React.FC<ErrorPageProps> = ({
           <img src="/logo.svg" alt="Kova" className="w-6 h-6" />
           <span className="text-[14px] font-semibold tracking-tight">Kova</span>
         </a>
-        <div className="inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-[11px] font-medium">
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setLang('es')}
-            className={`px-2 py-0.5 rounded transition-colors ${
-              lang === 'es'
-                ? 'bg-[var(--bg-active)] text-[var(--text-active)]'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            }`}
+            onClick={() => setDarkMode(!darkMode)}
+            title={darkMode ? t('Cambiar a modo claro') : t('Cambiar a modo oscuro')}
+            aria-label={darkMode ? t('Cambiar a modo claro') : t('Cambiar a modo oscuro')}
+            className="p-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
           >
-            ES
+            {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
           </button>
-          <button
-            type="button"
-            onClick={() => setLang('en')}
-            className={`px-2 py-0.5 rounded transition-colors ${
-              lang === 'en'
-                ? 'bg-[var(--bg-active)] text-[var(--text-active)]'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            EN
-          </button>
+          <div className="inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-[11px] font-medium">
+            <button
+              type="button"
+              onClick={() => setLang('es')}
+              className={`px-2 py-0.5 rounded transition-colors ${
+                lang === 'es'
+                  ? 'bg-[var(--bg-active)] text-[var(--text-active)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              ES
+            </button>
+            <button
+              type="button"
+              onClick={() => setLang('en')}
+              className={`px-2 py-0.5 rounded transition-colors ${
+                lang === 'en'
+                  ? 'bg-[var(--bg-active)] text-[var(--text-active)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              EN
+            </button>
+          </div>
         </div>
       </header>
 

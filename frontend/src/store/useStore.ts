@@ -33,7 +33,24 @@ interface SavedPrefs {
   language: Language;
 }
 
+function getSystemDarkMode(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+function hasSavedDarkMode(): boolean {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return typeof parsed?.darkMode === 'boolean';
+  } catch {
+    return false;
+  }
+}
+
 function loadPrefs(): SavedPrefs {
+  const sysDark = getSystemDarkMode();
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (raw) {
@@ -42,7 +59,7 @@ function loadPrefs(): SavedPrefs {
         viewMode: parsed.viewMode === 'list' ? 'list' : 'grid',
         showHidden: Boolean(parsed.showHidden),
         singleClickOpen: Boolean(parsed.singleClickOpen),
-        darkMode: Boolean(parsed.darkMode),
+        darkMode: typeof parsed.darkMode === 'boolean' ? parsed.darkMode : sysDark,
         sortField: ['name', 'date', 'size', 'type'].includes(parsed.sortField) ? parsed.sortField : 'name',
         sortOrder: parsed.sortOrder === 'desc' ? 'desc' : 'asc',
         language: parsed.language === 'en' ? 'en' : 'es',
@@ -54,7 +71,7 @@ function loadPrefs(): SavedPrefs {
     viewMode: 'grid',
     showHidden: false,
     singleClickOpen: false,
-    darkMode: false,
+    darkMode: sysDark,
     sortField: 'name',
     sortOrder: 'asc',
     language: 'es',
@@ -454,3 +471,15 @@ export const useStore = create<AppState>((set, get) => ({
   dismissToast: (id) =>
     set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
 }));
+
+if (typeof window !== 'undefined' && window.matchMedia) {
+  const media = window.matchMedia('(prefers-color-scheme: dark)');
+  const onChange = (e: MediaQueryListEvent) => {
+    if (hasSavedDarkMode()) return;
+    document.documentElement.classList.toggle('dark', e.matches);
+    useStore.setState({ darkMode: e.matches });
+  };
+  if (media.addEventListener) {
+    media.addEventListener('change', onChange);
+  }
+}
