@@ -47,6 +47,12 @@ class NodeCreatePayload(BaseModel):
     token: str | None = Field(default=None, max_length=256)
 
 
+class NodeUpdatePayload(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+    url: str = Field(..., min_length=1, max_length=255)
+    token: str | None = Field(default=None, max_length=256)
+
+
 def _normalize_node_url(raw_url: str) -> str:
     url = raw_url.strip().rstrip("/")
     parsed = urlparse(url)
@@ -60,10 +66,10 @@ def _normalize_node_url(raw_url: str) -> str:
 
 def _extract_node_port(url: str) -> int:
     parsed = urlparse(url)
-    return parsed.port or 8090
+    return parsed.port or 8909
 
 
-def _build_agent_compose(token: str, port: int = 8090) -> str:
+def _build_agent_compose(token: str, port: int = 8909) -> str:
     return (
         "services:\n"
         "  kova-agent:\n"
@@ -86,7 +92,7 @@ def _build_agent_compose(token: str, port: int = 8090) -> str:
     )
 
 
-def _build_agent_env(token: str, port: int = 8090) -> str:
+def _build_agent_env(token: str, port: int = 8909) -> str:
     return (
         "KOVA_MODE=agent\n"
         f"AGENT_TOKEN={token}\n"
@@ -204,6 +210,61 @@ def create_node(
         "token": token,
         "docker_compose": _build_agent_compose(token, port),
         "env_file": _build_agent_env(token, port),
+    }
+
+
+@router.put("/api/nodes/{node_id}")
+def update_node(
+    node_id: int,
+    payload: NodeUpdatePayload,
+    request: Request,
+    admin: dict = Depends(require_admin),
+) -> dict:
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="El nombre del servidor es obligatorio")
+    url = _normalize_node_url(payload.url)
+
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT id, name, url, token, enabled, created_at FROM nodes WHERE id = ?",
+            (node_id,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Servidor no encontrado")
+        conflict = conn.execute(
+            "SELECT 1 FROM nodes WHERE name = ? AND id != ?",
+            (name, node_id),
+        ).fetchone()
+        if conflict:
+            raise HTTPException(status_code=409, detail="Ya existe un servidor con ese nombre")
+        new_token = (payload.token or "").strip() or row["token"]
+        conn.execute(
+            "UPDATE nodes SET name = ?, url = ?, token = ? WHERE id = ?",
+            (name, url, new_token, node_id),
+        )
+
+    log_audit(
+        "node_update",
+        user_id=admin.get("id"),
+        username=admin.get("username"),
+        ip=request.client.host if request.client else "",
+        target_path=url,
+        details=f"Servidor {name} actualizado",
+    )
+
+    port = _extract_node_port(url)
+    return {
+        "node": {
+            "id": node_id,
+            "name": name,
+            "url": url,
+            "enabled": bool(row["enabled"]),
+            "created_at": row["created_at"],
+        },
+        "token": new_token,
+        "docker_compose": _build_agent_compose(new_token, port),
+        "env_file": _build_agent_env(new_token, port),
     }
 
 

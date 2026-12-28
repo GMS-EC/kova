@@ -132,7 +132,7 @@ Los discos montados aparecen en la barra lateral (**Ubicación**) y también pue
 
 Puedes conectar varios servidores Linux a una única instancia principal de Kova usando la misma imagen Docker en modo agente (`KOVA_MODE=agent`, sin interfaz web):
 
-1. En el Kova principal, ve a **Ajustes → Servidores** y añade el nombre y URL del servidor remoto (por ejemplo `http://192.168.1.50:8090` o tu IP de Tailscale/VPN).
+1. En el Kova principal, ve a **Ajustes → Servidores** y añade el nombre y URL del servidor remoto (por ejemplo `http://192.168.1.50:8909` o tu IP de Tailscale/VPN).
 2. Copia el `docker-compose.yml` generado (incluye el `AGENT_TOKEN` único) y despliégalo en el servidor remoto:
    ```yaml
    services:
@@ -143,11 +143,11 @@ Puedes conectar varios servidores Linux a una única instancia principal de Kova
        security_opt:
          - no-new-privileges:true
        ports:
-         - "8090:8090"
+         - "8909:8909"
        environment:
          - KOVA_MODE=agent
          - AGENT_TOKEN=TU_TOKEN_GENERADO
-         - PORT=8090
+         - PORT=8909
          - ROOT_DIR=/host
          - DATA_DIR=/app/data
        volumes:
@@ -324,7 +324,7 @@ Mounted drives appear in the sidebar (**Locations**), and you can also add extra
 
 You can connect multiple Linux servers to a single main Kova instance using the same Docker image in agent mode (`KOVA_MODE=agent`, headless with no web UI):
 
-1. In the main Kova instance, open **Settings → Servers** and add the remote server name and URL (for example `http://192.168.1.50:8090` or your Tailscale/VPN IP).
+1. In the main Kova instance, open **Settings → Servers** and add the remote server name and URL (for example `http://192.168.1.50:8909` or your Tailscale/VPN IP).
 2. Copy the generated `docker-compose.yml` (includes the unique `AGENT_TOKEN`) and deploy it on the remote server:
    ```yaml
    services:
@@ -335,11 +335,11 @@ You can connect multiple Linux servers to a single main Kova instance using the 
        security_opt:
          - no-new-privileges:true
        ports:
-         - "8090:8090"
+         - "8909:8909"
        environment:
          - KOVA_MODE=agent
          - AGENT_TOKEN=YOUR_GENERATED_TOKEN
-         - PORT=8090
+         - PORT=8909
          - ROOT_DIR=/host
          - DATA_DIR=/app/data
        volumes:

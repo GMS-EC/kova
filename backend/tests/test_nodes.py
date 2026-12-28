@@ -74,6 +74,43 @@ def test_nodes_crud_admin_and_token_hidden(env_setup):
         assert f"AGENT_TOKEN={data['token']}" in compose_data["env_file"]
         assert "PORT=8909" in compose_data["env_file"]
 
+        create_default = client.post(
+            "/api/nodes",
+            json={"name": "VPS-DEFAULT", "url": "http://10.0.0.5"},
+        )
+        assert create_default.status_code == 200, create_default.text
+        default_data = create_default.json()
+        assert '"8909:8909"' in default_data["docker_compose"]
+        assert "PORT=8909" in default_data["env_file"]
+        default_id = default_data["node"]["id"]
+
+        update_keep = client.put(
+            f"/api/nodes/{node_id}",
+            json={"name": "VPS-01-EDITED", "url": "http://10.0.0.9:9001/"},
+        )
+        assert update_keep.status_code == 200, update_keep.text
+        upd_data = update_keep.json()
+        assert upd_data["node"]["name"] == "VPS-01-EDITED"
+        assert upd_data["node"]["url"] == "http://10.0.0.9:9001"
+        assert upd_data["token"] == data["token"]
+        assert '"9001:9001"' in upd_data["docker_compose"]
+        assert "PORT=9001" in upd_data["env_file"]
+
+        update_tok = client.put(
+            f"/api/nodes/{node_id}",
+            json={"name": "VPS-01-EDITED", "url": "http://10.0.0.9:9001", "token": "custom-tok-123"},
+        )
+        assert update_tok.status_code == 200, update_tok.text
+        assert update_tok.json()["token"] == "custom-tok-123"
+        assert "AGENT_TOKEN=custom-tok-123" in update_tok.json()["env_file"]
+
+        conflict = client.put(
+            f"/api/nodes/{node_id}",
+            json={"name": "VPS-DEFAULT", "url": "http://10.0.0.9:9001"},
+        )
+        assert conflict.status_code == 409
+
+        assert client.delete(f"/api/nodes/{default_id}").status_code == 200
         delete_res = client.delete(f"/api/nodes/{node_id}")
         assert delete_res.status_code == 200
         assert client.get("/api/nodes").json()["nodes"] == []

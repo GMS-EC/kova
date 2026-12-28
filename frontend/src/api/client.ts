@@ -719,6 +719,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  updateNode: (id: number, payload: { name: string; url: string; token?: string }) =>
+    request<{ node: NodeRecord; token: string; docker_compose: string; env_file: string }>(`/api/nodes/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
   deleteNode: (id: number) =>
     request<{ ok: boolean }>(`/api/nodes/${id}`, { method: 'DELETE' }),
   testNode: (id: number) =>

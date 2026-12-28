@@ -119,6 +119,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
   const [nodeTests, setNodeTests] = useState<Record<number, NodeTestResult | 'loading'>>({});
   const [copiedAgentBlock, setCopiedAgentBlock] = useState(false);
   const [copiedAgentToken, setCopiedAgentToken] = useState(false);
+  const [editingNodeId, setEditingNodeId] = useState<number | null>(null);
+  const [editNodeName, setEditNodeName] = useState('');
+  const [editNodeUrl, setEditNodeUrl] = useState('');
+  const [editNodeToken, setEditNodeToken] = useState('');
+  const [savingNode, setSavingNode] = useState(false);
 
   const availableFolders = Array.from(
     new Map(
@@ -1206,7 +1211,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                   </span>
                   <span>
                     <strong className="text-[var(--text-primary)] font-semibold">{t('Añade el servidor aquí.')}</strong>{' '}
-                    {t('Escribe un nombre y la URL con IP y puerto del equipo remoto (ej. http://192.168.1.50:8090). Deja el token vacío para que Kova genere uno automáticamente.')}
+                    {t('Escribe un nombre y la URL con IP y puerto del equipo remoto (ej. http://192.168.1.50:8909). Deja el token vacío para que Kova genere uno automáticamente.')}
                   </span>
                 </li>
                 <li className="flex items-start gap-2.5">
@@ -1280,7 +1285,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                   type="url"
                   value={nodeUrl}
                   onChange={(e) => setNodeUrl(e.target.value)}
-                  placeholder={t('URL del agente (ej. http://192.168.1.50:8090)')}
+                  placeholder={t('URL del agente (ej. http://192.168.1.50:8909)')}
                   className="px-3 py-1.5 rounded-xl border border-[var(--border-menu)] bg-[var(--bg-elevated)] text-[12px] font-mono outline-none"
                 />
               </div>
@@ -1395,101 +1400,209 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                 {nodes.map((n) => {
                   const st = nodeTests[n.id];
                   const isOpen = agentConfig?.nodeId === n.id;
+                  const isEditing = editingNodeId === n.id;
                   return (
-                    <div key={n.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-[12.5px]">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-semibold text-[var(--text-primary)] truncate">{n.name}</span>
-                          {st && st !== 'loading' && (
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold ${
-                                st.ok
-                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                  : 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
-                              }`}
-                            >
-                              {st.ok
-                                ? `${t('En línea')}${st.version ? ` v${st.version}` : ''}${st.latency_ms != null ? ` · ${st.latency_ms}ms` : ''}`
-                                : t('Sin conexión')}
-                            </span>
+                    <div key={n.id} className="px-3.5 py-2.5 text-[12.5px] space-y-2.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-semibold text-[var(--text-primary)] truncate">{n.name}</span>
+                            {st && st !== 'loading' && (
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold ${
+                                  st.ok
+                                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                    : 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                                }`}
+                              >
+                                {st.ok
+                                  ? `${t('En línea')}${st.version ? ` v${st.version}` : ''}${st.latency_ms != null ? ` · ${st.latency_ms}ms` : ''}`
+                                  : t('Sin conexión')}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] font-mono text-[var(--text-secondary)] truncate">{n.url}</p>
+                          {st && st !== 'loading' && !st.ok && st.error && (
+                            <p className="text-[11px] text-red-500 truncate">{st.error}</p>
                           )}
                         </div>
-                        <p className="text-[11px] font-mono text-[var(--text-secondary)] truncate">{n.url}</p>
-                        {st && st !== 'loading' && !st.ok && st.error && (
-                          <p className="text-[11px] text-red-500 truncate">{st.error}</p>
-                        )}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (isOpen) {
+                                setAgentConfig(null);
+                                return;
+                              }
+                              try {
+                                const res = await api.getNodeCompose(n.id);
+                                setAgentConfig({
+                                  nodeId: res.id,
+                                  name: res.name,
+                                  token: res.token,
+                                  dockerCompose: res.docker_compose,
+                                  envFile: res.env_file,
+                                });
+                                setAgentConfigFormat('compose');
+                              } catch (err) {
+                                addToast(err instanceof Error ? err.message : t('Error'), 'error');
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-lg border border-[var(--border-menu)] text-[11.5px] font-medium hover:bg-[var(--bg-hover)]"
+                          >
+                            {isOpen ? t('Ocultar') : t('Ver config')}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={st === 'loading'}
+                            onClick={async () => {
+                              setNodeTests((prev) => ({ ...prev, [n.id]: 'loading' }));
+                              try {
+                                const res = await api.testNode(n.id);
+                                setNodeTests((prev) => ({ ...prev, [n.id]: res }));
+                              } catch (err) {
+                                setNodeTests((prev) => ({
+                                  ...prev,
+                                  [n.id]: { ok: false, error: err instanceof Error ? err.message : 'Error' },
+                                }));
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-lg border border-[var(--border-menu)] text-[11.5px] font-medium hover:bg-[var(--bg-hover)] disabled:opacity-60"
+                          >
+                            {st === 'loading' ? t('Probando...') : t('Probar')}
+                          </button>
+                          <button
+                            type="button"
+                            title={t('Editar servidor')}
+                            onClick={() => {
+                              if (isEditing) {
+                                setEditingNodeId(null);
+                                return;
+                              }
+                              setEditingNodeId(n.id);
+                              setEditNodeName(n.name);
+                              setEditNodeUrl(n.url);
+                              setEditNodeToken('');
+                            }}
+                            className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            title={t('Eliminar servidor')}
+                            onClick={async () => {
+                              try {
+                                await api.deleteNode(n.id);
+                                setAgentConfig((prev) => (prev && prev.nodeId === n.id ? null : prev));
+                                setEditingNodeId((prev) => (prev === n.id ? null : prev));
+                                setNodeTests((prev) => {
+                                  const next = { ...prev };
+                                  delete next[n.id];
+                                  return next;
+                                });
+                                setNodes((prev) => prev.filter((item) => item.id !== n.id));
+                                const listRes = await api.listNodes();
+                                setNodes(listRes.nodes);
+                                await refreshNodes();
+                                addToast(t('Servidor eliminado'), 'success');
+                              } catch (err) {
+                                addToast(err instanceof Error ? err.message : t('No se pudo eliminar el servidor'), 'error');
+                              }
+                            }}
+                            className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            if (isOpen) {
-                              setAgentConfig(null);
-                              return;
-                            }
+
+                      {isEditing && (
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (!editNodeName.trim() || !editNodeUrl.trim()) return;
+                            setSavingNode(true);
                             try {
-                              const res = await api.getNodeCompose(n.id);
-                              setAgentConfig({
-                                nodeId: res.id,
-                                name: res.name,
-                                token: res.token,
-                                dockerCompose: res.docker_compose,
-                                envFile: res.env_file,
+                              const res = await api.updateNode(n.id, {
+                                name: editNodeName.trim(),
+                                url: editNodeUrl.trim(),
+                                token: editNodeToken.trim() || undefined,
                               });
-                              setAgentConfigFormat('compose');
-                            } catch (err) {
-                              addToast(err instanceof Error ? err.message : t('Error'), 'error');
-                            }
-                          }}
-                          className="px-2.5 py-1 rounded-lg border border-[var(--border-menu)] text-[11.5px] font-medium hover:bg-[var(--bg-hover)]"
-                        >
-                          {isOpen ? t('Ocultar') : t('Ver config')}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={st === 'loading'}
-                          onClick={async () => {
-                            setNodeTests((prev) => ({ ...prev, [n.id]: 'loading' }));
-                            try {
-                              const res = await api.testNode(n.id);
-                              setNodeTests((prev) => ({ ...prev, [n.id]: res }));
-                            } catch (err) {
-                              setNodeTests((prev) => ({
-                                ...prev,
-                                [n.id]: { ok: false, error: err instanceof Error ? err.message : 'Error' },
-                              }));
-                            }
-                          }}
-                          className="px-2.5 py-1 rounded-lg border border-[var(--border-menu)] text-[11.5px] font-medium hover:bg-[var(--bg-hover)] disabled:opacity-60"
-                        >
-                          {st === 'loading' ? t('Probando...') : t('Probar')}
-                        </button>
-                        <button
-                          type="button"
-                          title={t('Eliminar servidor')}
-                          onClick={async () => {
-                            try {
-                              await api.deleteNode(n.id);
-                              setAgentConfig((prev) => (prev && prev.nodeId === n.id ? null : prev));
+                              setAgentConfig((prev) =>
+                                prev && prev.nodeId === n.id
+                                  ? {
+                                      nodeId: res.node.id,
+                                      name: res.node.name,
+                                      token: res.token,
+                                      dockerCompose: res.docker_compose,
+                                      envFile: res.env_file,
+                                    }
+                                  : prev
+                              );
                               setNodeTests((prev) => {
                                 const next = { ...prev };
                                 delete next[n.id];
                                 return next;
                               });
-                              setNodes((prev) => prev.filter((item) => item.id !== n.id));
+                              setEditingNodeId(null);
+                              setEditNodeToken('');
                               const listRes = await api.listNodes();
                               setNodes(listRes.nodes);
                               await refreshNodes();
-                              addToast(t('Servidor eliminado'), 'success');
+                              addToast(t('Servidor actualizado'), 'success');
                             } catch (err) {
-                              addToast(err instanceof Error ? err.message : t('No se pudo eliminar el servidor'), 'error');
+                              addToast(
+                                err instanceof Error ? err.message : t('No se pudo actualizar el servidor'),
+                                'error'
+                              );
+                            } finally {
+                              setSavingNode(false);
                             }
                           }}
-                          className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40"
+                          className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2"
                         >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input
+                              required
+                              value={editNodeName}
+                              onChange={(e) => setEditNodeName(e.target.value)}
+                              placeholder={t('Nombre del servidor (ej. VPS-01)')}
+                              className="px-3 py-1.5 rounded-xl border border-[var(--border-menu)] bg-[var(--bg-canvas)] text-[12.5px] outline-none"
+                            />
+                            <input
+                              required
+                              type="url"
+                              value={editNodeUrl}
+                              onChange={(e) => setEditNodeUrl(e.target.value)}
+                              placeholder={t('URL del agente (ej. http://192.168.1.50:8909)')}
+                              className="px-3 py-1.5 rounded-xl border border-[var(--border-menu)] bg-[var(--bg-canvas)] text-[12px] font-mono outline-none"
+                            />
+                          </div>
+                          <input
+                            value={editNodeToken}
+                            onChange={(e) => setEditNodeToken(e.target.value)}
+                            placeholder={t('Nuevo token (opcional, vacío mantiene el actual)')}
+                            className="w-full px-3 py-1.5 rounded-xl border border-[var(--border-menu)] bg-[var(--bg-canvas)] text-[12px] font-mono outline-none"
+                          />
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingNodeId(null)}
+                              className="px-3 py-1 rounded-lg border border-[var(--border-menu)] text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                            >
+                              {t('Cancelar')}
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={savingNode}
+                              className="px-3.5 py-1 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-hover)] disabled:opacity-60 text-white text-[12px] font-medium"
+                            >
+                              {t('Guardar')}
+                            </button>
+                          </div>
+                        </form>
+                      )}
                     </div>
                   );
                 })}
