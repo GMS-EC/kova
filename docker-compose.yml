@@ -28,6 +28,8 @@ services:
       - TERMINAL_ENABLED=${TERMINAL_ENABLED:-false}
       - WEBDAV_ENABLED=${WEBDAV_ENABLED:-false}
       - UPLOAD_TMP_TTL_HOURS=${UPLOAD_TMP_TTL_HOURS:-24}
+      - KOVA_MODE=${KOVA_MODE:-server}
+      - AGENT_TOKEN=${AGENT_TOKEN:-}
     volumes:
       - ./data:/app/data
       # Monta el sistema host y sus discos/carpetas montadas.
