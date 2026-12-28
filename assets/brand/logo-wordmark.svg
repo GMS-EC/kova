@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 156 64" width="156" height="64" fill="none" role="img" aria-label="Kova">
+  <defs>
+    <linearGradient id="op3wa-bg" x1="2" y1="2" x2="62" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B" />
+      <stop offset="100%" stop-color="#0F172A" />
+    </linearGradient>
+    <radialGradient id="op3wa-glow" cx="24%" cy="10%" r="60%">
+      <stop offset="0%" stop-color="#0EA5E9" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#0EA5E9" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="op3wa-tab" x1="16" y1="15" x2="16" y2="27" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#0891B2" />
+    </linearGradient>
+    <clipPath id="op3wa-sq">
+      <rect x="2" y="2" width="60" height="60" rx="16" />
+    </clipPath>
+    <clipPath id="op3wa-back">
+      <path d="M 11 20 A 5 5 0 0 1 16 15 H 25 C 28.5 15 30 21 34.5 21 H 47 A 6 6 0 0 1 53 27 V 43 A 6 6 0 0 1 47 49 H 17 A 6 6 0 0 1 11 43 Z" />
+    </clipPath>
+  </defs>
+
+  <g transform="translate(4, 4) scale(0.875)">
+    <g clip-path="url(#op3wa-sq)">
+      <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#op3wa-bg)" />
+      <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#op3wa-glow)" />
+    </g>
+    <rect x="2.6" y="2.6" width="58.8" height="58.8" rx="15.4" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1.2" />
+    <g clip-path="url(#op3wa-back)">
+      <rect x="11" y="15" width="42" height="34" fill="url(#op3wa-tab)" />
+      <rect x="11" y="22.6" width="42" height="10" rx="6" fill="#0F172A" fill-opacity="0.25" />
+    </g>
+    <rect x="11" y="24" width="42" height="25" rx="6" fill="#FFFFFF" />
+    <circle cx="22" cy="32.5" r="2.6" fill="#10B981" />
+    <rect x="27.5" y="30.5" width="17" height="4" rx="2" fill="#1E293B" />
+    <circle cx="22" cy="40.5" r="2.6" fill="#06B6D4" />
+    <rect x="27.5" y="38.5" width="17" height="4" rx="2" fill="#1E293B" />
+  </g>
+
+  <text x="70" y="42.5" fill="#0F172A" font-family="Inter, system-ui, -apple-system, &#39;Segoe UI&#39;, sans-serif" font-size="30" font-weight="700" letter-spacing="-0.6">
+    Kova
+  </text>
+</svg>

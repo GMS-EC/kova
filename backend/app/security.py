@@ -1,0 +1,444 @@
+from __future__ import annotations
+
+import json
+from collections import defaultdict, deque
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import secrets
+from threading import Lock
+import time
+from urllib.parse import urlparse
+
+import bcrypt
+import jwt
+from fastapi import Depends, HTTPException, Request, WebSocket, status
+
+from .config import get_settings
+from .database import get_db
+from .utils import get_system_mounts
+
+_RATE_ATTEMPTS: dict[str, deque[float]] = defaultdict(deque)
+_RATE_LOCK = Lock()
+LOGIN_MAX_ATTEMPTS = 10
+LOGIN_WINDOW_SECONDS = 300.0
+
+
+def _parse_allowed_paths(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    try:
+        loaded = json.loads(raw)
+        if isinstance(loaded, list):
+            return [str(p).strip() for p in loaded if str(p).strip()]
+    except (ValueError, TypeError):
+        pass
+    return []
+
+
+def _load_user_record(user_id: int | None) -> dict | None:
+    if user_id is None:
+        return None
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT id, username, role, home_root, allowed_paths, is_active, totp_enabled, token_version FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+    if row is None or not row["is_active"]:
+        return None
+    return {
+        "id": int(row["id"]),
+        "username": row["username"],
+        "role": row["role"] or "admin",
+        "home_root": row["home_root"],
+        "allowed_paths": _parse_allowed_paths(row["allowed_paths"]),
+        "totp_enabled": bool(row["totp_enabled"]),
+        "token_version": int(row["token_version"] or 0),
+    }
+
+
+def _load_and_verify_session_user(payload: dict) -> dict | None:
+    user = _load_user_record(payload.get("uid"))
+    if user is None:
+        return None
+    if int(payload.get("tv", 0)) != int(user.get("token_version", 0)):
+        return None
+    return user
+
+
+def get_allowed_roots(user: dict | None = None) -> list[Path]:
+    settings = get_settings()
+    roots: list[Path] = []
+    seen: set[str] = set()
+
+    def _add(p: Path) -> None:
+        try:
+            resolved = p.resolve(strict=False)
+        except OSError:
+            return
+        key = str(resolved)
+        if key not in seen:
+            seen.add(key)
+            roots.append(resolved)
+
+    if user and user.get("role") != "admin":
+        user_paths = list(user.get("allowed_paths") or [])
+        if not user_paths and user.get("home_root"):
+            user_paths = [str(user["home_root"])]
+        if user_paths:
+            for raw in user_paths:
+                _add(Path(raw))
+            return roots
+
+    _add(settings.root_dir)
+
+    with get_db() as conn:
+        for row in conn.execute("SELECT path FROM locations"):
+            p = Path(row["path"])
+            if p.exists() and p.is_dir():
+                _add(p)
+
+    host_root = Path("/host")
+    if host_root.exists() and host_root.is_dir():
+        _add(host_root)
+
+    for mount in get_system_mounts(settings.excluded_fs):
+        mp = Path(mount["path"])
+        if mp.exists() and mp.is_dir():
+            _add(mp)
+
+    return roots
+
+
+def is_within_roots(target: Path, allowed_roots: list[Path]) -> bool:
+    for root in allowed_roots:
+        try:
+            resolved_root = root.resolve(strict=False)
+        except OSError:
+            continue
+        if target.is_relative_to(resolved_root):
+            return True
+    return False
+
+
+def resolve_safe_path(raw_path: str, allowed_roots: list[Path]) -> Path:
+    if raw_path is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ruta no especificada",
+        )
+    if "\x00" in raw_path:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Acceso denegado fuera de los directorios permitidos",
+        )
+
+    cleaned = raw_path.strip()
+    if not cleaned:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ruta vacía no válida",
+        )
+
+    candidate = Path(cleaned)
+    if not candidate.is_absolute():
+        if not allowed_roots:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Acceso denegado fuera de los directorios permitidos",
+            )
+        candidate = allowed_roots[0] / candidate
+
+    try:
+        resolved = candidate.resolve(strict=False)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Acceso denegado fuera de los directorios permitidos",
+        ) from exc
+
+    parent = candidate.parent
+    if parent.exists():
+        try:
+            parent_resolved = parent.resolve(strict=True)
+            check_target = (parent_resolved / candidate.name).resolve(strict=False)
+            if not is_within_roots(check_target, allowed_roots):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Acceso denegado fuera de los directorios permitidos",
+                )
+        except HTTPException:
+            raise
+        except OSError:
+            pass
+
+    if not is_within_roots(resolved, allowed_roots):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Acceso denegado fuera de los directorios permitidos",
+        )
+
+    return resolved
+
+
+def validate_entry_name(name: str) -> str:
+    if name is None or "\x00" in name:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Nombre inválido",
+        )
+    stripped = name.strip()
+    if not stripped:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El nombre no puede estar vacío",
+        )
+    if stripped in {".", ".."}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El nombre no puede ser '.' ni '..'",
+        )
+    if "/" in stripped or "\\" in stripped:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El nombre no puede contener barras ('/' o '\\')",
+        )
+    return stripped
+
+
+def validate_relative_upload_path(relative_path: str) -> Path:
+    if "\x00" in relative_path:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ruta relativa inválida",
+        )
+    normalized = relative_path.replace("\\", "/").strip("/")
+    if not normalized:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ruta relativa vacía",
+        )
+    parts: list[str] = []
+    for part in normalized.split("/"):
+        if not part or part in {".", ".."}:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Ruta relativa contiene segmentos no permitidos",
+            )
+        parts.append(part)
+    return Path(*parts)
+
+
+def validate_archive_member_path(dest_dir: Path, member_name: str) -> Path:
+    if not member_name or "\x00" in member_name:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El archivo comprimido contiene una entrada no válida",
+        )
+    normalized = member_name.replace("\\", "/")
+    if normalized.startswith("/") or (len(normalized) >= 2 and normalized[1] == ":"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El archivo comprimido contiene rutas absolutas no permitidas",
+        )
+    dest_resolved = dest_dir.resolve(strict=False)
+    target = (dest_resolved / normalized).resolve(strict=False)
+    if not target.is_relative_to(dest_resolved):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Se bloqueó un intento de extracción fuera de la carpeta destino (Zip/Tar Slip)",
+        )
+    return target
+
+
+def hash_password(password: str) -> str:
+    salt = bcrypt.gensalt(rounds=12)
+    return bcrypt.hashpw(password.encode("utf-8"), salt).decode("utf-8")
+
+
+def verify_password(password: str, password_hash: str) -> bool:
+    try:
+        return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
+    except (ValueError, TypeError):
+        return False
+
+
+def create_access_token(username: str, user_id: int, token_version: int = 0) -> str:
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": username,
+        "uid": user_id,
+        "tv": int(token_version),
+        "type": "session",
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(hours=settings.session_hours)).timestamp()),
+    }
+    return jwt.encode(payload, settings.jwt_secret, algorithm="HS256")
+
+
+def decode_access_token(token: str) -> dict | None:
+    settings = get_settings()
+    try:
+        payload = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
+        if payload.get("type") != "session":
+            return None
+        return payload
+    except jwt.PyJWTError:
+        return None
+
+
+def create_share_access_token(share_token: str) -> str:
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    payload = {
+        "share": share_token,
+        "type": "share_access",
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(hours=24)).timestamp()),
+    }
+    return jwt.encode(payload, settings.jwt_secret, algorithm="HS256")
+
+
+def verify_share_access_token(jwt_token: str, share_token: str) -> bool:
+    settings = get_settings()
+    try:
+        payload = jwt.decode(jwt_token, settings.jwt_secret, algorithms=["HS256"])
+        if payload.get("type") != "share_access":
+            return False
+        token_in_jwt = str(payload.get("share", ""))
+        return secrets.compare_digest(token_in_jwt, share_token)
+    except jwt.PyJWTError:
+        return False
+
+
+def authenticate_websocket(websocket: WebSocket) -> dict | None:
+    settings = get_settings()
+    origin = websocket.headers.get("origin")
+    if origin:
+        if origin.strip().lower() == "null":
+            return None
+        origin_host = (urlparse(origin).netloc or "").lower()
+        req_host = (websocket.headers.get("host") or "").lower()
+        if origin_host and req_host and origin_host != req_host:
+            return None
+
+    if not settings.auth_enabled:
+        return {
+            "id": 0,
+            "username": "local",
+            "role": "admin",
+            "home_root": None,
+            "allowed_paths": [],
+            "totp_enabled": False,
+        }
+
+    token = websocket.cookies.get(settings.cookie_name)
+    if not token:
+        auth_header = websocket.headers.get("authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            token = auth_header[7:].strip()
+
+    if not token:
+        return None
+
+    payload = decode_access_token(token)
+    if not payload:
+        return None
+
+    return _load_and_verify_session_user(payload)
+
+
+def get_current_user_optional(request: Request) -> dict | None:
+    settings = get_settings()
+    if not settings.auth_enabled:
+        return {
+            "id": 0,
+            "username": "local",
+            "role": "admin",
+            "home_root": None,
+            "allowed_paths": [],
+            "totp_enabled": False,
+        }
+
+    token = request.cookies.get(settings.cookie_name)
+    if not token:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            token = auth_header[7:].strip()
+
+    if not token:
+        return None
+
+    payload = decode_access_token(token)
+    if not payload:
+        return None
+
+    return _load_and_verify_session_user(payload)
+
+
+def require_auth(request: Request) -> dict:
+    user = get_current_user_optional(request)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sesión no iniciada o expirada",
+        )
+    return user
+
+
+def require_write(user: dict = Depends(require_auth)) -> dict:
+    if user.get("role") == "viewer":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tu usuario solo tiene permisos de lectura",
+        )
+    return user
+
+
+def check_rate_limit(
+    bucket: str,
+    key: str,
+    max_attempts: int = LOGIN_MAX_ATTEMPTS,
+    window_seconds: float = LOGIN_WINDOW_SECONDS,
+    detail: str = "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.",
+) -> None:
+    now = time.monotonic()
+    full_key = f"{bucket}:{key}"
+    with _RATE_LOCK:
+        attempts = _RATE_ATTEMPTS[full_key]
+        while attempts and now - attempts[0] > window_seconds:
+            attempts.popleft()
+        if len(attempts) >= max_attempts:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=detail,
+            )
+
+
+def record_rate_failure(bucket: str, key: str) -> None:
+    now = time.monotonic()
+    with _RATE_LOCK:
+        _RATE_ATTEMPTS[f"{bucket}:{key}"].append(now)
+
+
+def clear_rate_failures(bucket: str, key: str) -> None:
+    with _RATE_LOCK:
+        _RATE_ATTEMPTS.pop(f"{bucket}:{key}", None)
+
+
+def check_login_rate_limit(client_ip: str) -> None:
+    check_rate_limit(
+        "login",
+        client_ip,
+        max_attempts=LOGIN_MAX_ATTEMPTS,
+        window_seconds=LOGIN_WINDOW_SECONDS,
+        detail="Demasiados intentos de inicio de sesión. Espera unos minutos e inténtalo de nuevo.",
+    )
+
+
+def record_login_failure(client_ip: str) -> None:
+    record_rate_failure("login", client_ip)
+
+
+def clear_login_failures(client_ip: str) -> None:
+    clear_rate_failures("login", client_ip)

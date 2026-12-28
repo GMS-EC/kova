@@ -1,0 +1,36 @@
+services:
+  kova:
+    build: .
+    container_name: kova
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    # Descomenta para ejecutar sin privilegios de root (recomendado si usas ./srv_data:/data en lugar de /:/host):
+    # user: "${PUID:-1000}:${PGID:-1000}"
+    ports:
+      - "${PORT:-8080}:8080"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - APP_NAME=${APP_NAME:-Kova}
+      - PORT=8080
+      - ROOT_DIR=${ROOT_DIR:-/host}
+      - DATA_DIR=/app/data
+      - AUTH_ENABLED=${AUTH_ENABLED:-true}
+      - COOKIE_SECURE=${COOKIE_SECURE:-false}
+      - SESSION_HOURS=${SESSION_HOURS:-168}
+      - PUBLIC_URL=${PUBLIC_URL:-}
+      - TRASH_RETENTION_DAYS=${TRASH_RETENTION_DAYS:-30}
+      - MAX_EDIT_FILE_MB=${MAX_EDIT_FILE_MB:-2}
+      - MAX_UPLOAD_MB=${MAX_UPLOAD_MB:-10240}
+      - MAX_REMOTE_DOWNLOAD_MB=${MAX_REMOTE_DOWNLOAD_MB:-2048}
+      - TERMINAL_ENABLED=${TERMINAL_ENABLED:-false}
+      - WEBDAV_ENABLED=${WEBDAV_ENABLED:-false}
+      - UPLOAD_TMP_TTL_HOURS=${UPLOAD_TMP_TTL_HOURS:-24}
+    volumes:
+      - ./data:/app/data
+      # Monta el sistema host y sus discos/carpetas montadas.
+      # En Linux nativo con `/` compartido puedes añadir :rslave para detectar montajes en caliente.
+      # Si prefieres restringir el acceso, cambia a: - ./srv_data:/data y ROOT_DIR=/data
+      - /:/host
