@@ -288,6 +288,11 @@ export const SharesView: React.FC = () => {
                           <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-cyan-100 text-cyan-800 dark:bg-cyan-950/60 dark:text-cyan-300">
                             HTTP
                           </span>
+                          {sh.node_name && (
+                            <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                              {sh.node_name}
+                            </span>
+                          )}
                           {sh.mode === 'upload' && (
                             <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
                               {t('Solo subida')}

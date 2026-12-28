@@ -235,6 +235,8 @@ def init_db(db_path: Path | None = None) -> None:
             conn.execute("ALTER TABLE shares ADD COLUMN max_upload_mb INTEGER")
         if "owner_id" not in share_cols:
             conn.execute("ALTER TABLE shares ADD COLUMN owner_id INTEGER")
+        if "node_id" not in share_cols:
+            conn.execute("ALTER TABLE shares ADD COLUMN node_id INTEGER")
 
         smb_cols = {
             row["name"]

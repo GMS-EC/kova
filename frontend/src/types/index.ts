@@ -321,6 +321,8 @@ export interface ShareRecord {
   expires_at: string | null;
   max_downloads: number | null;
   download_count: number;
+  node_id?: number | null;
+  node_name?: string | null;
   created_at: string;
 }
 

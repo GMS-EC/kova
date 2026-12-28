@@ -521,3 +521,101 @@ def test_remote_backup_job_uploads_to_agent(env_setup):
                 hdrs = mock_http.post.call_args.kwargs["headers"]
                 assert hdrs["X-Kova-Forwarded-Role"] == "editor"
                 assert "X-Kova-Forwarded-Paths" in hdrs
+
+
+def test_remote_agent_public_share_lifecycle(env_setup):
+    from app.routers import nodes as nodes_router
+
+    with TestClient(app) as client:
+        _setup_admin(client)
+        node_res = client.post(
+            "/api/nodes",
+            json={"name": "ubuntu", "url": "http://192.168.1.50:8909", "token": "ub-tok"},
+        )
+        node_id = node_res.json()["node"]["id"]
+
+        remote_stat_dir = MagicMock(status_code=200)
+        remote_stat_dir.json = MagicMock(return_value={
+            "item": {"name": "Anime", "path": "/host/DATA/HDD_2/Anime", "is_dir": True, "size": 0, "mtime": 100}
+        })
+        remote_list = MagicMock(status_code=200)
+        remote_list.json = MagicMock(return_value={
+            "items": [{"name": "ep1.mkv", "path": "/host/DATA/HDD_2/Anime/ep1.mkv", "is_dir": False, "size": 42, "mtime": 200}]
+        })
+        remote_stat_file = MagicMock(status_code=200)
+        remote_stat_file.json = MagicMock(return_value={
+            "item": {"name": "ep1.mkv", "path": "/host/DATA/HDD_2/Anime/ep1.mkv", "is_dir": False, "size": 5, "mtime": 200}
+        })
+        remote_dl_res = MagicMock(status_code=200)
+        remote_dl_res.aclose = AsyncMock()
+
+        async def _aiter_raw():
+            yield b"hello"
+
+        remote_dl_res.aiter_raw = _aiter_raw
+
+        mock_client = MagicMock()
+        mock_client.is_closed = False
+
+        async def _fake_get(url, params=None, headers=None):
+            assert headers["X-Kova-Agent-Token"] == "ub-tok"
+            if url.endswith("/api/fs/stat"):
+                if params["path"].endswith("ep1.mkv"):
+                    return remote_stat_file
+                return remote_stat_dir
+            if url.endswith("/api/fs/list"):
+                return remote_list
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        mock_client.get = AsyncMock(side_effect=_fake_get)
+        mock_client.build_request = MagicMock(return_value=MagicMock())
+        mock_client.send = AsyncMock(return_value=remote_dl_res)
+        mock_client.post = AsyncMock(return_value=MagicMock(status_code=200))
+
+        nodes_router._proxy_client = mock_client
+        try:
+            created = client.post(
+                "/api/shares",
+                json={"path": "/host/DATA/HDD_2/Anime", "name": "Anime", "mode": "download"},
+                headers={"X-Kova-Node": str(node_id)},
+            )
+            assert created.status_code == 200, created.text
+            share = created.json()["share"]
+            assert share["node_id"] == node_id
+            assert share["node_name"] == "ubuntu"
+            assert share["is_dir"] is True
+            token = share["token"]
+
+            listed = client.get("/api/shares").json()["shares"]
+            assert listed[0]["node_name"] == "ubuntu"
+
+            info = client.get(f"/api/public/shares/{token}")
+            assert info.status_code == 200, info.text
+            assert info.json()["items"][0]["name"] == "ep1.mkv"
+
+            # Path traversal bloqueado en enlaces remotos
+            bad = client.get(f"/api/public/shares/{token}", params={"subpath": "../secret"})
+            assert bad.status_code == 403
+
+            dl = client.get(f"/s/{token}/download", params={"subpath": "ep1.mkv"})
+            assert dl.status_code == 200, dl.text
+            assert dl.content == b"hello"
+
+            # File Drop en carpeta remota sube al agente
+            drop = client.post(
+                "/api/shares",
+                json={"path": "/host/DATA/HDD_2/Anime", "name": "Drop", "mode": "upload"},
+                headers={"X-Kova-Node": str(node_id)},
+            )
+            assert drop.status_code == 200, drop.text
+            drop_tok = drop.json()["share"]["token"]
+            up = client.post(
+                f"/s/{drop_tok}/upload",
+                files={"file": ("nota.txt", b"contenido", "text/plain")},
+            )
+            assert up.status_code == 200, up.text
+            assert up.json()["name"] == "nota.txt"
+            mock_client.post.assert_called_once()
+            assert mock_client.post.call_args.args[0] == "http://192.168.1.50:8909/api/fs/upload"
+        finally:
+            nodes_router._proxy_client = None
