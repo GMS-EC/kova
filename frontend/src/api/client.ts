@@ -715,7 +715,7 @@ export const api = {
 
   listNodes: () => request<{ nodes: NodeRecord[] }>('/api/nodes'),
   createNode: (payload: { name: string; url: string; token?: string }) =>
-    request<{ node: NodeRecord; token: string; docker_compose: string }>('/api/nodes', {
+    request<{ node: NodeRecord; token: string; docker_compose: string; env_file: string }>('/api/nodes', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -724,5 +724,12 @@ export const api = {
   testNode: (id: number) =>
     request<NodeTestResult>(`/api/nodes/${id}/test`, { method: 'POST' }),
   getNodeCompose: (id: number) =>
-    request<{ name: string; url: string; docker_compose: string }>(`/api/nodes/${id}/compose`),
+    request<{
+      id: number;
+      name: string;
+      url: string;
+      token: string;
+      docker_compose: string;
+      env_file: string;
+    }>(`/api/nodes/${id}/compose`),
 };

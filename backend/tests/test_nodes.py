@@ -41,15 +41,20 @@ def test_nodes_crud_admin_and_token_hidden(env_setup):
 
         create = client.post(
             "/api/nodes",
-            json={"name": "VPS-01", "url": "http://10.0.0.5:8090/"},
+            json={"name": "VPS-01", "url": "http://10.0.0.5:8909/"},
         )
         assert create.status_code == 200, create.text
         data = create.json()
         assert data["node"]["name"] == "VPS-01"
-        assert data["node"]["url"] == "http://10.0.0.5:8090"
+        assert data["node"]["url"] == "http://10.0.0.5:8909"
         assert data["token"]
         assert "KOVA_MODE=agent" in data["docker_compose"]
         assert data["token"] in data["docker_compose"]
+        assert '"8909:8909"' in data["docker_compose"]
+        assert "PORT=8909" in data["docker_compose"]
+        assert "KOVA_MODE=agent" in data["env_file"]
+        assert f"AGENT_TOKEN={data['token']}" in data["env_file"]
+        assert "PORT=8909" in data["env_file"]
 
         listed = client.get("/api/nodes")
         assert listed.status_code == 200
@@ -58,6 +63,17 @@ def test_nodes_crud_admin_and_token_hidden(env_setup):
         assert "token" not in nodes[0]
 
         node_id = nodes[0]["id"]
+        compose_res = client.get(f"/api/nodes/{node_id}/compose")
+        assert compose_res.status_code == 200, compose_res.text
+        compose_data = compose_res.json()
+        assert compose_data["id"] == node_id
+        assert compose_data["name"] == "VPS-01"
+        assert compose_data["token"] == data["token"]
+        assert '"8909:8909"' in compose_data["docker_compose"]
+        assert "KOVA_MODE=agent" in compose_data["env_file"]
+        assert f"AGENT_TOKEN={data['token']}" in compose_data["env_file"]
+        assert "PORT=8909" in compose_data["env_file"]
+
         delete_res = client.delete(f"/api/nodes/{node_id}")
         assert delete_res.status_code == 200
         assert client.get("/api/nodes").json()["nodes"] == []

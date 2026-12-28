@@ -108,9 +108,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
   const [nodeUrl, setNodeUrl] = useState('');
   const [nodeTokenInput, setNodeTokenInput] = useState('');
   const [addingNode, setAddingNode] = useState(false);
-  const [createdCompose, setCreatedCompose] = useState<string | null>(null);
+  const [agentConfig, setAgentConfig] = useState<{
+    nodeId: number;
+    name: string;
+    token: string;
+    dockerCompose: string;
+    envFile: string;
+  } | null>(null);
+  const [agentConfigFormat, setAgentConfigFormat] = useState<'compose' | 'env'>('compose');
   const [nodeTests, setNodeTests] = useState<Record<number, NodeTestResult | 'loading'>>({});
-  const [copiedCompose, setCopiedCompose] = useState(false);
+  const [copiedAgentBlock, setCopiedAgentBlock] = useState(false);
+  const [copiedAgentToken, setCopiedAgentToken] = useState(false);
 
   const availableFolders = Array.from(
     new Map(
@@ -1187,6 +1195,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
 
         {tab === 'servers' && (
           <div className="space-y-4">
+            <div className="p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5">
+              <p className="text-[13px] font-semibold text-[var(--text-primary)]">
+                {t('¿Cómo conectar un servidor remoto?')}
+              </p>
+              <ol className="space-y-2 text-[11.5px] text-[var(--text-secondary)] leading-relaxed">
+                <li className="flex items-start gap-2.5">
+                  <span className="w-5 h-5 rounded-full bg-[var(--bg-active)] text-[var(--text-active)] font-semibold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
+                    1
+                  </span>
+                  <span>
+                    <strong className="text-[var(--text-primary)] font-semibold">{t('Añade el servidor aquí.')}</strong>{' '}
+                    {t('Escribe un nombre y la URL con IP y puerto del equipo remoto (ej. http://192.168.1.50:8090). Deja el token vacío para que Kova genere uno automáticamente.')}
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <span className="w-5 h-5 rounded-full bg-[var(--bg-active)] text-[var(--text-active)] font-semibold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
+                    2
+                  </span>
+                  <span>
+                    <strong className="text-[var(--text-primary)] font-semibold">{t('Despliega el agente en el servidor remoto.')}</strong>{' '}
+                    {t('Copia el docker-compose.yml o el .env generado (ya incluye KOVA_MODE=agent y AGENT_TOKEN) y levántalo con docker compose up -d.')}
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <span className="w-5 h-5 rounded-full bg-[var(--bg-active)] text-[var(--text-active)] font-semibold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
+                    3
+                  </span>
+                  <span>
+                    <strong className="text-[var(--text-primary)] font-semibold">{t('Verifica y cambia de servidor.')}</strong>{' '}
+                    {t('Pulsa Probar en la lista para confirmar la conexión y cambia de servidor desde el selector de la barra lateral.')}
+                  </span>
+                </li>
+              </ol>
+            </div>
+
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -1198,7 +1241,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                     url: nodeUrl.trim(),
                     token: nodeTokenInput.trim() || undefined,
                   });
-                  setCreatedCompose(res.docker_compose);
+                  setAgentConfig({
+                    nodeId: res.node.id,
+                    name: res.node.name,
+                    token: res.token,
+                    dockerCompose: res.docker_compose,
+                    envFile: res.env_file,
+                  });
+                  setAgentConfigFormat('compose');
                   setNodeName('');
                   setNodeUrl('');
                   setNodeTokenInput('');
@@ -1216,9 +1266,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
             >
               <p className="text-[13px] font-semibold text-[var(--text-primary)]">
                 {t('Añadir servidor remoto')}
-              </p>
-              <p className="text-[11.5px] text-[var(--text-secondary)] leading-relaxed">
-                {t('Deja el campo de token vacío para que Kova genere uno automáticamente. Al añadir el servidor, te mostraremos el docker-compose.yml listo para pegar en el equipo remoto.')}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
@@ -1255,42 +1302,86 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
               </div>
             </form>
 
-            {createdCompose && (
-              <div className="p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--accent)]/40 space-y-2">
-                <div className="flex items-center justify-between gap-2">
+            {agentConfig && (
+              <div className="p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--accent)]/40 space-y-2.5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <p className="text-[12.5px] font-semibold text-[var(--text-primary)]">
-                      {t('Configuración del agente (docker-compose.yml)')}
+                      {t('Configuración del agente')} · {agentConfig.name}
                     </p>
                     <p className="text-[11.5px] text-[var(--text-secondary)]">
                       {t('Despliega este contenedor en el servidor remoto para conectarlo.')}
                     </p>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => {
-                        void navigator.clipboard?.writeText(createdCompose);
-                        setCopiedCompose(true);
-                        addToast(t('Compose copiado'), 'success');
-                        window.setTimeout(() => setCopiedCompose(false), 2000);
+                        void navigator.clipboard?.writeText(agentConfig.token);
+                        setCopiedAgentToken(true);
+                        addToast(t('Token copiado'), 'success');
+                        window.setTimeout(() => setCopiedAgentToken(false), 2000);
                       }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-active)] text-[var(--text-active)] text-[11.5px] font-medium"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--border-menu)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] text-[11.5px] font-medium"
                     >
-                      {copiedCompose ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      {t('Copiar compose')}
+                      {copiedAgentToken ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      {t('Copiar token')}
                     </button>
                     <button
                       type="button"
-                      onClick={() => setCreatedCompose(null)}
+                      onClick={() => {
+                        const content =
+                          agentConfigFormat === 'compose'
+                            ? agentConfig.dockerCompose
+                            : agentConfig.envFile;
+                        void navigator.clipboard?.writeText(content);
+                        setCopiedAgentBlock(true);
+                        addToast(
+                          agentConfigFormat === 'compose' ? t('Compose copiado') : t('.env copiado'),
+                          'success'
+                        );
+                        window.setTimeout(() => setCopiedAgentBlock(false), 2000);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-active)] text-[var(--text-active)] text-[11.5px] font-medium"
+                    >
+                      {copiedAgentBlock ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      {t('Copiar')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAgentConfig(null)}
                       className="px-2 py-1 rounded-lg text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
                     >
-                      {t('Ocultar configuración')}
+                      {t('Ocultar')}
                     </button>
                   </div>
                 </div>
+                <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5 text-[11.5px]">
+                  <button
+                    type="button"
+                    onClick={() => setAgentConfigFormat('compose')}
+                    className={`px-2.5 py-1 rounded-md font-medium font-mono transition-colors ${
+                      agentConfigFormat === 'compose'
+                        ? 'bg-[var(--bg-active)] text-[var(--text-active)]'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    docker-compose.yml
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAgentConfigFormat('env')}
+                    className={`px-2.5 py-1 rounded-md font-medium font-mono transition-colors ${
+                      agentConfigFormat === 'env'
+                        ? 'bg-[var(--bg-active)] text-[var(--text-active)]'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    .env
+                  </button>
+                </div>
                 <pre className="p-3 rounded-xl bg-slate-950 text-slate-100 text-[11px] font-mono overflow-x-auto leading-relaxed">
-                  {createdCompose}
+                  {agentConfigFormat === 'compose' ? agentConfig.dockerCompose : agentConfig.envFile}
                 </pre>
               </div>
             )}
@@ -1303,6 +1394,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
               <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden">
                 {nodes.map((n) => {
                   const st = nodeTests[n.id];
+                  const isOpen = agentConfig?.nodeId === n.id;
                   return (
                     <div key={n.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-[12.5px]">
                       <div className="min-w-0">
@@ -1331,16 +1423,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                         <button
                           type="button"
                           onClick={async () => {
+                            if (isOpen) {
+                              setAgentConfig(null);
+                              return;
+                            }
                             try {
                               const res = await api.getNodeCompose(n.id);
-                              setCreatedCompose(res.docker_compose);
+                              setAgentConfig({
+                                nodeId: res.id,
+                                name: res.name,
+                                token: res.token,
+                                dockerCompose: res.docker_compose,
+                                envFile: res.env_file,
+                              });
+                              setAgentConfigFormat('compose');
                             } catch (err) {
                               addToast(err instanceof Error ? err.message : t('Error'), 'error');
                             }
                           }}
                           className="px-2.5 py-1 rounded-lg border border-[var(--border-menu)] text-[11.5px] font-medium hover:bg-[var(--bg-hover)]"
                         >
-                          {t('Ver compose')}
+                          {isOpen ? t('Ocultar') : t('Ver config')}
                         </button>
                         <button
                           type="button"
@@ -1367,6 +1470,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, onLoggedO
                           onClick={async () => {
                             try {
                               await api.deleteNode(n.id);
+                              setAgentConfig((prev) => (prev && prev.nodeId === n.id ? null : prev));
+                              setNodeTests((prev) => {
+                                const next = { ...prev };
+                                delete next[n.id];
+                                return next;
+                              });
+                              setNodes((prev) => prev.filter((item) => item.id !== n.id));
                               const listRes = await api.listNodes();
                               setNodes(listRes.nodes);
                               await refreshNodes();

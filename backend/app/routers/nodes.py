@@ -58,7 +58,12 @@ def _normalize_node_url(raw_url: str) -> str:
     return url
 
 
-def _build_agent_compose(token: str) -> str:
+def _extract_node_port(url: str) -> int:
+    parsed = urlparse(url)
+    return parsed.port or 8090
+
+
+def _build_agent_compose(token: str, port: int = 8090) -> str:
     return (
         "services:\n"
         "  kova-agent:\n"
@@ -68,16 +73,28 @@ def _build_agent_compose(token: str) -> str:
         "    security_opt:\n"
         "      - no-new-privileges:true\n"
         "    ports:\n"
-        '      - "8090:8090"\n'
+        f'      - "{port}:{port}"\n'
         "    environment:\n"
         "      - KOVA_MODE=agent\n"
         f"      - AGENT_TOKEN={token}\n"
-        "      - PORT=8090\n"
+        f"      - PORT={port}\n"
         "      - ROOT_DIR=/host\n"
         "      - DATA_DIR=/app/data\n"
         "    volumes:\n"
         "      - ./data:/app/data\n"
         "      - /:/host\n"
+    )
+
+
+def _build_agent_env(token: str, port: int = 8090) -> str:
+    return (
+        "KOVA_MODE=agent\n"
+        f"AGENT_TOKEN={token}\n"
+        f"PORT={port}\n"
+        "ROOT_DIR=/host\n"
+        "DATA_DIR=/app/data\n"
+        "PUID=1000\n"
+        "PGID=1000\n"
     )
 
 
@@ -175,6 +192,7 @@ def create_node(
         details=f"Servidor {name} añadido",
     )
 
+    port = _extract_node_port(url)
     return {
         "node": {
             "id": node_id,
@@ -184,7 +202,8 @@ def create_node(
             "created_at": created_at,
         },
         "token": token,
-        "docker_compose": _build_agent_compose(token),
+        "docker_compose": _build_agent_compose(token, port),
+        "env_file": _build_agent_env(token, port),
     }
 
 
@@ -193,10 +212,14 @@ def get_node_compose(node_id: int, _admin: dict = Depends(require_admin)) -> dic
     node = get_active_node(node_id)
     if node is None:
         raise HTTPException(status_code=404, detail="Servidor no encontrado")
+    port = _extract_node_port(node["url"])
     return {
+        "id": node["id"],
         "name": node["name"],
         "url": node["url"],
-        "docker_compose": _build_agent_compose(node["token"]),
+        "token": node["token"],
+        "docker_compose": _build_agent_compose(node["token"], port),
+        "env_file": _build_agent_env(node["token"], port),
     }
 
 
