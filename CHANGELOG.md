@@ -4,11 +4,6 @@ Todos los cambios notables de **Kova** se documentan en este archivo.
 
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y este proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
-## [1.1.1] - 2026-12-28
-
-### Eliminado
-- **Panel de contenedores Docker (`DOCKER_ENABLED`, `DOCKER_SOCKET`):** eliminado para mantener Kova enfocado en la gestión de archivos y evitar montar `/var/run/docker.sock` (tareas que corresponden a herramientas dedicadas como Arcane o Portainer).
-
 ## [1.1.0] - 2026-12-28
 
 ### Añadido
@@ -23,7 +18,6 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 - **Etiquetas (tags) sobre archivos y carpetas:** asignación de etiquetas con color desde el menú contextual y filtro rápido desde la barra lateral.
 - **Mini-reproductor de audio continuo:** barra flotante con cola de reproducción de la carpeta actual (play/pausa, anterior/siguiente, progreso y avance automático) mientras navegas por otras carpetas.
 - **Salud S.M.A.R.T. de discos:** consulta opcional mediante `smartctl` (`GET /api/system/smart`) integrada en **Monitor** (compatible con nodos remotos).
-- **Vista ligera de contenedores Docker (opcional):** activable con `DOCKER_ENABLED=true` y `DOCKER_SOCKET` para listar contenedores, ver logs y ejecutar `start`/`stop`/`restart` (requiere admin y modo elevado) tanto en local como en nodos remotos.
 - **Backups programados hacia nodos remotos:** selector opcional de servidor destino (`dest_node_id`) en **Ajustes → Backups** para enviar copias automáticas a un `kova-agent`.
 - **Exportación de configuración de Kova:** descarga de snapshot consistente SQLite (`VACUUM INTO`) desde **Ajustes → Backups** (`GET /api/system/export-db`).
 - **Tests automáticos de frontend:** suite con **Vitest** (`npm test`) cubriendo utilidades, cliente API, store, PWA, editor y diff, integrada en `.github/workflows/ci.yml`.
