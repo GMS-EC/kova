@@ -138,7 +138,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const activeNode = nodes.find((n) => n.id === activeNodeId) || null;
 
   const handleDragOver = (e: React.DragEvent, path: string) => {
-    if (e.dataTransfer.types.includes('application/x-archivos-paths')) {
+    if (e.dataTransfer.types.includes('application/x-kova-paths')) {
       e.preventDefault();
       setDragOverPath(path);
     }
@@ -147,7 +147,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const handleDrop = (e: React.DragEvent, destPath: string) => {
     e.preventDefault();
     setDragOverPath(null);
-    const raw = e.dataTransfer.getData('application/x-archivos-paths');
+    const raw = e.dataTransfer.getData('application/x-kova-paths');
     if (raw && onDropFilesToPath) {
       try {
         const paths = JSON.parse(raw) as string[];

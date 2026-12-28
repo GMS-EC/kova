@@ -228,7 +228,6 @@ def logout(request: Request, response: Response) -> dict:
             ip=request.client.host if request.client else None,
         )
     response.delete_cookie(key=settings.cookie_name, path="/")
-    response.delete_cookie(key="archivos_session", path="/")
     response.delete_cookie(key=settings.elevation_cookie_name, path="/")
     return {"ok": True}
 

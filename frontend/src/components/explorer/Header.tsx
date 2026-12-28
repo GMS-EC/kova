@@ -171,7 +171,7 @@ export const Header: React.FC<HeaderProps> = ({
                     type="button"
                     onClick={() => void navigateTo(crumb.path)}
                     onDragOver={(e) => {
-                      if (e.dataTransfer.types.includes('application/x-archivos-paths')) {
+                      if (e.dataTransfer.types.includes('application/x-kova-paths')) {
                         e.preventDefault();
                         setDragOverCrumb(crumb.path);
                       }
@@ -180,7 +180,7 @@ export const Header: React.FC<HeaderProps> = ({
                     onDrop={(e) => {
                       e.preventDefault();
                       setDragOverCrumb(null);
-                      const raw = e.dataTransfer.getData('application/x-archivos-paths');
+                      const raw = e.dataTransfer.getData('application/x-kova-paths');
                       if (raw) {
                         try {
                           const paths = JSON.parse(raw) as string[];

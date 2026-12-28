@@ -634,7 +634,7 @@ def authenticate_websocket(websocket: WebSocket) -> dict | None:
             "totp_enabled": False,
         }
 
-    token = websocket.cookies.get(settings.cookie_name) or websocket.cookies.get("archivos_session")
+    token = websocket.cookies.get(settings.cookie_name)
     if not token:
         auth_header = websocket.headers.get("authorization", "")
         if auth_header.lower().startswith("bearer "):
@@ -672,7 +672,7 @@ def get_current_user_optional(request: Request) -> dict | None:
             "totp_enabled": False,
         }
 
-    token = request.cookies.get(settings.cookie_name) or request.cookies.get("archivos_session")
+    token = request.cookies.get(settings.cookie_name)
     if not token:
         auth_header = request.headers.get("Authorization", "")
         if auth_header.lower().startswith("bearer "):
