@@ -262,6 +262,10 @@ VIRTUAL_MOUNT_PREFIXES = (
     "/run/docker",
     "/var/lib/docker/overlay2",
     "/host/var/lib/docker/overlay2",
+    "/app",
+    "/etc/resolv.conf",
+    "/etc/hostname",
+    "/etc/hosts",
 )
 
 EXTRA_MOUNT_PARENTS = (
@@ -297,14 +301,16 @@ def _format_mount_label(mountpoint: str) -> str:
     return name
 
 
-_MOUNTS_CACHE: dict[frozenset[str], tuple[float, list[dict]]] = {}
+_MOUNTS_CACHE: dict[tuple[frozenset[str], str], tuple[float, list[dict]]] = {}
 _MOUNTS_CACHE_LOCK = threading.Lock()
 _MOUNTS_CACHE_TTL = 15.0
 
 
 def get_system_mounts(excluded_fs: set[str]) -> list[dict]:
     """Return real physical disks, network mounts (NFS/CIFS/SMB) and mounted folders (15s cached)."""
-    cache_key = frozenset(excluded_fs)
+    data_dir_raw = os.environ.get("DATA_DIR", "").strip()
+    data_dir_resolved = Path(data_dir_raw).resolve(strict=False) if data_dir_raw else None
+    cache_key = (frozenset(excluded_fs), data_dir_raw)
     now = time.monotonic()
     with _MOUNTS_CACHE_LOCK:
         cached = _MOUNTS_CACHE.get(cache_key)
@@ -326,6 +332,10 @@ def get_system_mounts(excluded_fs: set[str]) -> list[dict]:
                 return
             resolved = mp.resolve(strict=False)
         except OSError:
+            return
+        if data_dir_resolved is not None and (
+            resolved == data_dir_resolved or resolved.is_relative_to(data_dir_resolved)
+        ):
             return
         key = str(resolved)
         if key in seen_paths or _is_virtual_mount_path(key):

@@ -392,3 +392,12 @@ def test_check_update_endpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         assert r3.status_code == 200
         assert r3.json()["checked"] is False
         assert r3.json()["update_available"] is False
+
+
+def test_internal_app_and_docker_mounts_excluded() -> None:
+    from app.utils import _is_virtual_mount_path
+
+    assert _is_virtual_mount_path("/app/data") is True
+    assert _is_virtual_mount_path("/app") is True
+    assert _is_virtual_mount_path("/etc/hosts") is True
+    assert _is_virtual_mount_path("/host/DATA") is False
