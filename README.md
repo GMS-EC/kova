@@ -7,6 +7,12 @@
       <h1>Kova — Web File Explorer &amp; Linux Panel in Docker</h1>
       <p><strong>Explorador de archivos web ligero y rápido (Español / English) para administrar discos y servidores Linux en un único contenedor Docker.</strong></p>
       <p>
+        <a href="https://github.com/GMS-EC/kova/releases/latest">
+          <img src="https://img.shields.io/github/v/release/GMS-EC/kova?color=06b6d4&label=release" alt="Latest Release" />
+        </a>
+        <a href="https://hub.docker.com/r/marcusm99/kova">
+          <img src="https://img.shields.io/docker/pulls/marcusm99/kova?logo=docker&logoColor=white&color=0db7ed" alt="Docker Pulls" />
+        </a>
         <a href="https://hub.docker.com/r/marcusm99/kova">
           <img src="https://img.shields.io/badge/docker%20hub-marcusm99%2Fkova-0db7ed?logo=docker&logoColor=white" alt="Docker Hub" />
         </a>
@@ -23,11 +29,40 @@
 
 🌐 **Select Language / Selecciona Idioma:** [🇪🇸 Español](#versión-en-español) | [🇬🇧 English](#english-version)
 
+<p align="center">
+  <img src="./assets/screenshots/explorer.png" alt="Kova File Explorer" width="100%" />
+</p>
+
 ---
 
 ## 🇪🇸 Versión en Español
 
 Kova *(del finés **kova**, «sólido/duro» — raíz de **kovalevy**, «disco duro»)* te permite gestionar archivos, discos montados y contenido multimedia desde el navegador tanto en tu red local (HTTP) como detrás de un proxy inverso o túnel HTTPS (por ejemplo, Cloudflare Tunnel), sin dependencias externas ni servicios pesados.
+
+### Capturas
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/split-view.png" alt="Vista dividida entre servidores" /><br />
+      <sub><strong>Vista dividida entre servidores</strong></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/monitor.png" alt="Monitor de recursos en vivo" /><br />
+      <sub><strong>Monitor de recursos en vivo</strong></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/uploads.png" alt="Subidas y miniaturas" /><br />
+      <sub><strong>Subidas, transferencias y miniaturas</strong></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/public-share.png" alt="Enlace público compartido" /><br />
+      <sub><strong>Página pública de archivos compartidos</strong></sub>
+    </td>
+  </tr>
+</table>
 
 ### Características principales
 
@@ -226,6 +261,31 @@ Este proyecto se distribuye bajo la licencia **GNU Affero General Public License
 ## 🇬🇧 English Version
 
 Kova *(from Finnish **kova**, "solid/hard" — the root of **kovalevy**, "hard drive")* lets you manage files, mounted drives, and media right from your browser on both local networks (HTTP) and behind a reverse proxy or HTTPS tunnel (such as Cloudflare Tunnel), with no external databases or heavy background services.
+
+### Screenshots
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/split-view.png" alt="Cross-server split view" /><br />
+      <sub><strong>Cross-server split view</strong></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/monitor.png" alt="Live resource monitor" /><br />
+      <sub><strong>Live resource monitor</strong></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/uploads.png" alt="Uploads and thumbnails" /><br />
+      <sub><strong>Uploads, transfers &amp; thumbnails</strong></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/public-share.png" alt="Public share page" /><br />
+      <sub><strong>Public share page</strong></sub>
+    </td>
+  </tr>
+</table>
 
 ### Key Features
 
