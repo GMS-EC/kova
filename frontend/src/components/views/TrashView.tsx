@@ -24,7 +24,7 @@ function formatIsoDate(iso: string, lang: Language): string {
 
 export const TrashView: React.FC = () => {
   const { lang, t } = useI18n();
-  const { setActiveView, setMobileSidebarOpen, addToast, refreshDir } = useStore();
+  const { setActiveView, setMobileSidebarOpen, addToast, refreshDir, activeNodeId } = useStore();
   const [items, setItems] = useState<TrashItem[]>([]);
   const [totalSize, setTotalSize] = useState(0);
   const [retentionDays, setRetentionDays] = useState(30);
@@ -50,7 +50,7 @@ export const TrashView: React.FC = () => {
 
   useEffect(() => {
     void loadTrash();
-  }, []);
+  }, [activeNodeId]);
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));

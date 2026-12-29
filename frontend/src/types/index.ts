@@ -294,6 +294,7 @@ export interface TransferItem {
   speedBps?: number;
   status: 'running' | 'completed' | 'error' | 'cancelled';
   error?: string | null;
+  nodeId?: number | null;
   cancelFn?: () => void;
 }
 

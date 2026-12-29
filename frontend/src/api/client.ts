@@ -66,20 +66,32 @@ function appendNodeParam(url: string): string {
   return `${url}${sep}node=${activeNodeId}`;
 }
 
-export function wsUrlWithNode(pathWithQuery: string): string {
+export function wsUrl(pathWithQuery: string): string {
   const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-  const base = `${proto}://${window.location.host}${pathWithQuery}`;
-  return appendNodeParam(base);
+  return `${proto}://${window.location.host}${pathWithQuery}`;
 }
 
-async function request<T>(url: string, options?: RequestInit, _retriedElevation = false): Promise<T> {
+export function wsUrlWithNode(pathWithQuery: string): string {
+  return appendNodeParam(wsUrl(pathWithQuery));
+}
+
+type RequestOptions = RequestInit & { nodeIdOverride?: number | null };
+
+async function request<T>(url: string, options?: RequestOptions, _retriedElevation = false): Promise<T> {
+  const { nodeIdOverride, ...fetchOptions } = options || {};
+  const nodeHdr: Record<string, string> =
+    nodeIdOverride !== undefined
+      ? nodeIdOverride !== null
+        ? { 'X-Kova-Node': String(nodeIdOverride) }
+        : {}
+      : nodeHeaders();
   const res = await fetch(url, {
     credentials: 'include',
-    ...options,
+    ...fetchOptions,
     headers: {
-      ...(options?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
-      ...nodeHeaders(),
-      ...(options?.headers || {}),
+      ...(fetchOptions.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...nodeHdr,
+      ...(fetchOptions.headers || {}),
     },
   });
 
@@ -268,14 +280,13 @@ export const api = {
     params.set('show_hidden', String(showHidden));
     params.set('sort', sort);
     params.set('order', order);
-    const headers: Record<string, string> = nodeId !== null ? { 'X-Kova-Node': String(nodeId) } : {};
     return request<{
       current_path: string;
       root_id: string;
       breadcrumbs: Breadcrumb[];
       items: FileItem[];
       total: number;
-    }>(`/api/fs/list?${params.toString()}`, { headers });
+    }>(`/api/fs/list?${params.toString()}`, { nodeIdOverride: nodeId });
   },
   stat: (path: string, calcSize = false) =>
     request<{ item: FileItem }>(
@@ -780,10 +791,10 @@ export const api = {
   testNotification: () =>
     request<{ ok: boolean }>('/api/notifications/test', { method: 'POST' }),
 
-  getTask: (taskId: string) =>
-    request<{ task: TaskRecord }>(`/api/tasks/${encodeURIComponent(taskId)}`),
-  cancelTask: (taskId: string) =>
-    request<{ task: unknown }>(`/api/tasks/${taskId}/cancel`, { method: 'POST' }),
+  getTask: (taskId: string, nodeIdOverride?: number | null) =>
+    request<{ task: TaskRecord }>(`/api/tasks/${encodeURIComponent(taskId)}`, { nodeIdOverride }),
+  cancelTask: (taskId: string, nodeIdOverride?: number | null) =>
+    request<{ task: unknown }>(`/api/tasks/${taskId}/cancel`, { method: 'POST', nodeIdOverride }),
 
   batchRename: (items: { path: string; new_name: string }[]) =>
     request<{ ok: boolean; renamed: { from: string; to: string; name: string }[] }>(

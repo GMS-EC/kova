@@ -131,6 +131,7 @@ interface AppState {
 
   transfers: TransferItem[];
   transfersMinimized: boolean;
+  transferRefreshTick: number;
   toasts: ToastMessage[];
   audioQueue: FileItem[];
   audioIndex: number;
@@ -178,6 +179,7 @@ interface AppState {
   upsertTransfer: (t: TransferItem) => void;
   removeTransfer: (id: string) => void;
   setTransfersMinimized: (min: boolean) => void;
+  bumpTransferRefreshTick: () => void;
 
   addToast: (text: string, kind?: ToastMessage['kind'], action?: ToastMessage['action']) => void;
   dismissToast: (id: string) => void;
@@ -225,6 +227,7 @@ export const useStore = create<AppState>((set, get) => ({
 
   transfers: [],
   transfersMinimized: false,
+  transferRefreshTick: 0,
   toasts: [],
   audioQueue: [],
   audioIndex: -1,
@@ -489,6 +492,7 @@ export const useStore = create<AppState>((set, get) => ({
   removeTransfer: (id) =>
     set((state) => ({ transfers: state.transfers.filter((x) => x.id !== id) })),
   setTransfersMinimized: (min) => set({ transfersMinimized: min }),
+  bumpTransferRefreshTick: () => set((s) => ({ transferRefreshTick: s.transferRefreshTick + 1 })),
 
   addToast: (text, kind = 'info', action) => {
     const id = generateUUID();

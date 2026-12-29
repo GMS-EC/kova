@@ -25,7 +25,8 @@ import { ModalShell } from '../modals/ModalShell';
 
 export const SharesView: React.FC = () => {
   const { t } = useI18n();
-  const { setActiveView, setMobileSidebarOpen, addToast, systemInfo } = useStore();
+  const { setActiveView, setMobileSidebarOpen, addToast, systemInfo, activeNodeId } = useStore();
+  const prevRootRef = useRef<string>(systemInfo?.root_dir || '');
   const [tab, setTab] = useState<'all' | 'smb'>('all');
   const [shares, setShares] = useState<ShareRecord[]>([]);
   const [smbShares, setSmbShares] = useState<SmbShareRecord[]>([]);
@@ -129,7 +130,15 @@ export const SharesView: React.FC = () => {
 
   useEffect(() => {
     void loadData();
-  }, []);
+  }, [activeNodeId]);
+
+  useEffect(() => {
+    const nextRoot = systemInfo?.root_dir || '';
+    if (nextRoot && (!smbPath || smbPath === prevRootRef.current)) {
+      setSmbPath(nextRoot);
+    }
+    prevRootRef.current = nextRoot;
+  }, [systemInfo?.root_dir]);
 
   const handleDeleteShare = async (id: number) => {
     try {

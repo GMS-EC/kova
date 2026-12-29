@@ -26,7 +26,7 @@ export const TransferWidget: React.FC = () => {
     if (tr.cancelFn) {
       tr.cancelFn();
     } else if (tr.status === 'running') {
-      void api.cancelTask(id).catch(() => undefined);
+      void api.cancelTask(id, tr.nodeId).catch(() => undefined);
     }
   };
 

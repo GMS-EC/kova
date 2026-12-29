@@ -619,3 +619,243 @@ def test_remote_agent_public_share_lifecycle(env_setup):
             assert mock_client.post.call_args.args[0] == "http://192.168.1.50:8909/api/fs/upload"
         finally:
             nodes_router._proxy_client = None
+
+
+def test_cross_server_transfer_empty_dirs_and_precheck(env_setup):
+    import asyncio
+    from app.routers import nodes as nodes_router
+    from app.tasks import task_manager
+
+    root = env_setup["root_dir"]
+    empty_dir = root / "carpeta_vacia"
+    empty_dir.mkdir(parents=True, exist_ok=True)
+    nested_empty = empty_dir / "sub_vacia"
+    nested_empty.mkdir(parents=True, exist_ok=True)
+
+    with TestClient(app) as client:
+        _setup_admin(client)
+        node_res = client.post(
+            "/api/nodes",
+            json={"name": "AGENT-A", "url": "http://192.168.1.60:8909", "token": "tok-a"},
+        )
+        node_id = node_res.json()["node"]["id"]
+
+        # Pre-check 404 inmediato si dest_dir remoto no existe
+        missing_resp = MagicMock()
+        missing_resp.status_code = 404
+        missing_resp.json = MagicMock(return_value={"detail": "Archivo no encontrado"})
+        mock_client = MagicMock()
+        mock_client.is_closed = False
+        mock_client.get = AsyncMock(return_value=missing_resp)
+        nodes_router._proxy_client = mock_client
+        try:
+            r404 = client.post(
+                "/api/nodes/transfer",
+                json={
+                    "source_node_id": None,
+                    "source_paths": [str(empty_dir)],
+                    "dest_node_id": node_id,
+                    "dest_dir": "/host/no-existe",
+                    "mode": "copy",
+                },
+            )
+            assert r404.status_code == 404
+            assert "Archivo no encontrado" in r404.json()["detail"]
+        finally:
+            nodes_router._proxy_client = None
+
+        # local -> remote con carpetas vacías en modo move: crea dirs y borra origen
+        mkdir_calls: list[dict] = []
+
+        async def _fake_post(url, **kwargs):
+            m = MagicMock()
+            m.status_code = 200
+            m.json = MagicMock(return_value={"ok": True})
+            if url.endswith("/api/fs/mkdir"):
+                mkdir_calls.append(kwargs["json"])
+            return m
+
+        mock_client = MagicMock()
+        mock_client.is_closed = False
+        mock_client.post = AsyncMock(side_effect=_fake_post)
+        nodes_router._proxy_client = mock_client
+        try:
+            payload = nodes_router.NodeTransferPayload(
+                source_node_id=None,
+                source_paths=[str(empty_dir)],
+                dest_node_id=node_id,
+                dest_dir="/host/destino",
+                mode="move",
+            )
+            task = task_manager.create_task("node_transfer", "move empty dirs")
+            user = {"id": 1, "username": "admin", "role": "admin", "allowed_paths": [], "allowed_nodes": []}
+            dst_node = nodes_router.get_active_node(node_id)
+            asyncio.run(nodes_router._run_node_transfer(task.id, payload, user, True, None, dst_node))
+            assert task.status == "completed", task.error
+            assert task.result["dirs"] == 2
+            assert {"parent_path": "/host/destino", "name": "carpeta_vacia"} in mkdir_calls
+            assert {"parent_path": "/host/destino/carpeta_vacia", "name": "sub_vacia"} in mkdir_calls
+            assert not empty_dir.exists()
+        finally:
+            nodes_router._proxy_client = None
+
+        # remote -> local con carpeta vacía (mode=copy)
+        local_dst = root / "dst_local"
+        local_dst.mkdir(parents=True, exist_ok=True)
+
+        async def _fake_get(url, params=None, headers=None):
+            m = MagicMock()
+            m.status_code = 200
+            if url.endswith("/api/fs/stat"):
+                m.json = MagicMock(return_value={"item": {"name": "rem_vacia", "is_dir": True, "is_symlink": False}})
+            elif url.endswith("/api/fs/list"):
+                m.json = MagicMock(return_value={"items": []})
+            return m
+
+        mock_client = MagicMock()
+        mock_client.is_closed = False
+        mock_client.get = AsyncMock(side_effect=_fake_get)
+        nodes_router._proxy_client = mock_client
+        try:
+            payload = nodes_router.NodeTransferPayload(
+                source_node_id=node_id,
+                source_paths=["/host/rem_vacia"],
+                dest_node_id=None,
+                dest_dir=str(local_dst),
+                mode="copy",
+            )
+            task = task_manager.create_task("node_transfer", "copy remote empty dir")
+            user = {"id": 1, "username": "admin", "role": "admin", "allowed_paths": [], "allowed_nodes": []}
+            src_node = nodes_router.get_active_node(node_id)
+            asyncio.run(nodes_router._run_node_transfer(task.id, payload, user, True, src_node, None))
+            assert task.status == "completed", task.error
+            assert (local_dst / "rem_vacia").is_dir()
+        finally:
+            nodes_router._proxy_client = None
+
+
+def test_cross_server_remote_to_remote_move_and_error_detail(env_setup):
+    import asyncio
+    from contextlib import asynccontextmanager
+    from app.routers import nodes as nodes_router
+    from app.tasks import task_manager
+
+    with TestClient(app) as client:
+        _setup_admin(client)
+        a_id = client.post(
+            "/api/nodes",
+            json={"name": "NODE-A", "url": "http://192.168.1.71:8909", "token": "tok-a"},
+        ).json()["node"]["id"]
+        b_id = client.post(
+            "/api/nodes",
+            json={"name": "NODE-B", "url": "http://192.168.1.72:8909", "token": "tok-b"},
+        ).json()["node"]["id"]
+
+        posted: list[tuple[str, dict]] = []
+
+        async def _fake_get(url, params=None, headers=None):
+            m = MagicMock()
+            m.status_code = 200
+            if url.endswith("/api/fs/stat"):
+                m.json = MagicMock(return_value={"item": {"name": "movie.bin", "is_dir": False, "size": 6, "is_symlink": False}})
+            return m
+
+        @asynccontextmanager
+        async def _fake_stream(method, url, params=None, headers=None):
+            r = MagicMock()
+            r.status_code = 200
+
+            async def _aiter(chunk_size=65536):
+                yield b"abc"
+                yield b"def"
+
+            r.aiter_bytes = _aiter
+            r.aread = AsyncMock(return_value=b"")
+            yield r
+
+        async def _fake_post(url, **kwargs):
+            posted.append((url, kwargs))
+            m = MagicMock()
+            m.status_code = 200
+            m.json = MagicMock(return_value={"ok": True})
+            return m
+
+        mock_client = MagicMock()
+        mock_client.is_closed = False
+        mock_client.get = AsyncMock(side_effect=_fake_get)
+        mock_client.stream = _fake_stream
+        mock_client.post = AsyncMock(side_effect=_fake_post)
+        nodes_router._proxy_client = mock_client
+        try:
+            payload = nodes_router.NodeTransferPayload(
+                source_node_id=a_id,
+                source_paths=["/host/movie.bin"],
+                dest_node_id=b_id,
+                dest_dir="/host/dest",
+                mode="move",
+            )
+            task = task_manager.create_task("node_transfer", "remote move")
+            user = {"id": 1, "username": "admin", "role": "admin", "allowed_paths": [], "allowed_nodes": []}
+            src_node = nodes_router.get_active_node(a_id)
+            dst_node = nodes_router.get_active_node(b_id)
+            asyncio.run(nodes_router._run_node_transfer(task.id, payload, user, True, src_node, dst_node))
+            assert task.status == "completed", task.error
+            assert posted[0][0] == "http://192.168.1.72:8909/api/fs/upload"
+            assert posted[1][0] == "http://192.168.1.71:8909/api/fs/delete"
+            assert posted[1][1]["json"] == {"paths": ["/host/movie.bin"], "permanent": True}
+
+            # Propagación del detalle JSON cuando el agente falla
+            async def _fail_post(url, **kwargs):
+                m = MagicMock()
+                m.status_code = 413
+                m.json = MagicMock(return_value={"detail": "Cuota excedida en NODE-B"})
+                return m
+
+            mock_client.post = AsyncMock(side_effect=_fail_post)
+            task_err = task_manager.create_task("node_transfer", "remote fail")
+            asyncio.run(nodes_router._run_node_transfer(task_err.id, payload, user, True, src_node, dst_node))
+            assert task_err.status == "error"
+            assert task_err.error == "Cuota excedida en NODE-B"
+        finally:
+            nodes_router._proxy_client = None
+
+
+def test_smb_endpoints_proxied_to_remote_agent(env_setup):
+    from app.routers import nodes as nodes_router
+
+    with TestClient(app) as client:
+        _setup_admin(client)
+        node_id = client.post(
+            "/api/nodes",
+            json={"name": "SMB-NODE", "url": "http://192.168.1.80:8909", "token": "smb-tok"},
+        ).json()["node"]["id"]
+
+        captured = {}
+
+        async def _fake_send(req, stream=True):
+            captured["url"] = str(req.url)
+            captured["token"] = req.headers.get("x-kova-agent-token")
+            r = MagicMock()
+            r.status_code = 200
+            r.headers = {"content-type": "application/json"}
+
+            async def _aiter_raw():
+                yield b'{"smbd_available":true,"smbd_path":"/usr/sbin/smbd","primary_ip":"192.168.1.80","access_urls":[],"smb_shares":[]}'
+
+            r.aiter_raw = _aiter_raw
+            r.aclose = AsyncMock()
+            return r
+
+        mock_client = MagicMock()
+        mock_client.is_closed = False
+        mock_client.build_request = nodes_router.httpx.Client().build_request
+        mock_client.send = AsyncMock(side_effect=_fake_send)
+        nodes_router._proxy_client = mock_client
+        try:
+            res = client.get("/api/shares/smb/status", headers={"X-Kova-Node": str(node_id)})
+            assert res.status_code == 200, res.text
+            assert res.json()["primary_ip"] == "192.168.1.80"
+            assert captured["url"] == "http://192.168.1.80:8909/api/shares/smb/status"
+            assert captured["token"] == "smb-tok"
+        finally:
+            nodes_router._proxy_client = None

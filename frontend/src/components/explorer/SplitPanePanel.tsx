@@ -22,12 +22,13 @@ export const SplitPanePanel: React.FC<SplitPanePanelProps> = ({
   onTransferDone,
 }) => {
   const { t } = useI18n();
-  const { addToast, showHidden, sortField, sortOrder, nodes, activeNodeId } = useStore();
+  const { addToast, showHidden, sortField, sortOrder, nodes, activeNodeId, transferRefreshTick } = useStore();
   const [targetNodeId, setTargetNodeId] = useState<number | null>(activeNodeId);
   const [panePath, setPanePath] = useState(initialPath);
   const [breadcrumbs, setBreadcrumbs] = useState<Breadcrumb[]>([]);
   const [items, setItems] = useState<FileItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   const loadPane = async (target: string | null, nodeId: number | null = targetNodeId) => {
     setLoading(true);
@@ -47,11 +48,18 @@ export const SplitPanePanel: React.FC<SplitPanePanelProps> = ({
     void loadPane(initialPath, activeNodeId);
   }, []);
 
+  useEffect(() => {
+    if (transferRefreshTick === 0) return;
+    void loadPane(panePath, targetNodeId);
+    onTransferDone();
+  }, [transferRefreshTick]);
+
   const parentCrumb = breadcrumbs.length > 1 ? breadcrumbs[breadcrumbs.length - 2] : null;
   const isCrossServer = targetNodeId !== activeNodeId;
 
   const handleTransfer = async (mode: 'copy' | 'move') => {
-    if (selectedPaths.length === 0) return;
+    if (selectedPaths.length === 0 || submitting) return;
+    setSubmitting(true);
     try {
       if (isCrossServer) {
         await api.transferBetweenNodes({
@@ -80,6 +88,8 @@ export const SplitPanePanel: React.FC<SplitPanePanelProps> = ({
       onTransferDone();
     } catch (err) {
       addToast(err instanceof Error ? err.message : t('No se pudo completar la operación'), 'error');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -148,16 +158,18 @@ export const SplitPanePanel: React.FC<SplitPanePanelProps> = ({
           </span>
           <button
             type="button"
+            disabled={submitting}
             onClick={() => void handleTransfer('copy')}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] font-medium"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] font-medium disabled:opacity-50"
           >
             <Copy className="w-3 h-3" />
             {t('Copiar aquí')}
           </button>
           <button
             type="button"
+            disabled={submitting}
             onClick={() => void handleTransfer('move')}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white font-medium"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white font-medium disabled:opacity-50"
           >
             <FolderInput className="w-3 h-3" />
             {t('Mover aquí')}

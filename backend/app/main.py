@@ -35,6 +35,7 @@ PROXYABLE_PREFIXES = (
     "/api/trash",
     "/api/tasks",
     "/api/tags",
+    "/api/shares/smb/",
 )
 
 

@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Info, Upload, X } from 'lucide-react';
-import { api, setElevationHandler, setUnauthorizedHandler, wsUrlWithNode } from './api/client';
+import { api, setElevationHandler, setUnauthorizedHandler, wsUrl, wsUrlWithNode } from './api/client';
 import { ContextMenu, type ContextMenuState } from './components/explorer/ContextMenu';
 import { FileGrid } from './components/explorer/FileGrid';
 import { FileList } from './components/explorer/FileList';
@@ -132,6 +132,7 @@ function MainApp() {
     clearSelection,
     setClipboard,
     upsertTransfer,
+    bumpTransferRefreshTick,
     addToast,
     dismissToast,
   } = useStore();
@@ -263,53 +264,87 @@ function MainApp() {
   useEffect(() => {
     if (!authenticated && authEnabled) return;
     let closed = false;
-    let timer: number | undefined;
-    let retryDelay = 1000;
-    let ws: WebSocket | null = null;
+    const sockets: WebSocket[] = [];
+    const timers: number[] = [];
 
-    const connect = () => {
-      if (closed) return;
-      ws = new WebSocket(wsUrlWithNode('/ws/tasks'));
-      ws.onopen = () => {
-        retryDelay = 1000;
-      };
-      ws.onmessage = (ev) => {
-        try {
-          const msg = JSON.parse(ev.data);
-          if (msg.event === 'task' && msg.task) {
-            const t = msg.task;
-            upsertTransfer({
-              id: t.id,
-              type: t.type,
-              label: t.label,
-              progress: t.progress,
-              processedBytes: t.processed_bytes,
-              totalBytes: t.total_bytes,
-              status: t.status,
-              error: t.error,
-            });
-            if (t.status === 'completed') {
-              void refreshDir();
-            }
+    const openTasksSocket = (url: string, nodeId: number | null) => {
+      let retryDelay = 1000;
+      let timer: number | undefined;
+      let ws: WebSocket | null = null;
+
+      const handleTask = (t: {
+        id: string;
+        type: string;
+        label: string;
+        progress: number;
+        processed_bytes: number;
+        total_bytes: number;
+        status: 'running' | 'completed' | 'error' | 'cancelled';
+        error?: string | null;
+      }, isSnapshot: boolean) => {
+        if (isSnapshot && t.status !== 'running') return;
+        upsertTransfer({
+          id: t.id,
+          type: t.type as import('./types').TransferItem['type'],
+          label: t.label,
+          progress: t.progress,
+          processedBytes: t.processed_bytes,
+          totalBytes: t.total_bytes,
+          status: t.status,
+          error: t.error,
+          nodeId,
+        });
+        if (!isSnapshot && t.status === 'completed') {
+          if (nodeId === null && t.type === 'node_transfer') {
+            bumpTransferRefreshTick();
+            void refreshDir();
+          } else if (nodeId === activeNodeId) {
+            void refreshDir();
           }
-        } catch {
         }
       };
-      ws.onclose = () => {
-        if (!closed) {
-          const delay = retryDelay;
-          retryDelay = Math.min(15000, retryDelay * 2);
-          timer = window.setTimeout(connect, delay);
-        }
+
+      const connect = () => {
+        if (closed) return;
+        ws = new WebSocket(url);
+        sockets.push(ws);
+        ws.onopen = () => {
+          retryDelay = 1000;
+        };
+        ws.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.event === 'snapshot' && Array.isArray(msg.tasks)) {
+              for (const t of msg.tasks) handleTask(t, true);
+            } else if (msg.event === 'task' && msg.task) {
+              handleTask(msg.task, false);
+            }
+          } catch {
+          }
+        };
+        ws.onclose = () => {
+          if (!closed) {
+            const delay = retryDelay;
+            retryDelay = Math.min(15000, retryDelay * 2);
+            timer = window.setTimeout(connect, delay);
+            timers.push(timer);
+          }
+        };
       };
+
+      connect();
     };
 
-    connect();
+    // Siempre escuchar tareas del servidor principal (transferencias entre servidores)
+    openTasksSocket(wsUrl('/ws/tasks'), null);
+    if (activeNodeId !== null) {
+      openTasksSocket(wsUrlWithNode('/ws/tasks'), activeNodeId);
+    }
 
-  return () => {
+    return () => {
       closed = true;
-      if (timer) window.clearTimeout(timer);
-      ws?.close();
+      for (const id of timers) window.clearTimeout(id);
+      for (const s of sockets) s.close();
     };
   }, [authenticated, authEnabled, activeNodeId]);
 

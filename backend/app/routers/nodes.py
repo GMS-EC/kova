@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import posixpath
 import secrets
 import shutil
 import socket
@@ -332,11 +333,143 @@ def _agent_headers(node: dict, user: dict, elevated: bool) -> dict[str, str]:
     return headers
 
 
+def _extract_http_error(resp: httpx.Response) -> str:
+    try:
+        data = resp.json()
+        if isinstance(data, dict) and data.get("detail"):
+            return str(data["detail"])
+    except Exception:
+        pass
+    return f"HTTP {resp.status_code}"
+
+
+async def _ensure_remote_dir(
+    client: httpx.AsyncClient,
+    dst_node: dict,
+    dst_headers: dict[str, str],
+    dest_dir: str,
+    rel_dir: str,
+) -> None:
+    parts = [p for p in rel_dir.strip("/").split("/") if p and p != "."]
+    if not parts:
+        return
+    parent = dest_dir.rstrip("/") or "/"
+    for seg in parts:
+        resp = await client.post(
+            f"{dst_node['url']}/api/fs/mkdir",
+            json={"parent_path": parent, "name": seg},
+            headers=dst_headers,
+        )
+        if resp.status_code not in (200, 201, 409):
+            raise RuntimeError(_extract_http_error(resp))
+        parent = posixpath.join(parent, seg)
+
+
+_TRANSFER_CHUNK_THRESHOLD = 10 * 1024 * 1024
+_TRANSFER_CHUNK_SIZE = 5 * 1024 * 1024
+
+
+def _read_file_chunk(file_path: Path, offset: int, size: int) -> bytes:
+    with file_path.open("rb") as fh:
+        fh.seek(offset)
+        return fh.read(size)
+
+
+async def _upload_file_to_node(
+    client: httpx.AsyncClient,
+    dst_node: dict,
+    dst_headers: dict[str, str],
+    file_path: Path,
+    dest_dir: str,
+    rel_path: str,
+    task,
+    base_processed: int,
+    total_bytes: int,
+    weight: float = 1.0,
+) -> None:
+    fsize = file_path.stat().st_size
+    if fsize <= _TRANSFER_CHUNK_THRESHOLD:
+        data_bytes = await asyncio.to_thread(file_path.read_bytes)
+        up = await client.post(
+            f"{dst_node['url']}/api/fs/upload",
+            data={"destination": dest_dir, "relative_path": rel_path},
+            files={"file": (file_path.name, data_bytes, "application/octet-stream")},
+            headers=dst_headers,
+        )
+        if up.status_code >= 400:
+            raise RuntimeError(_extract_http_error(up))
+        done_bytes = base_processed + int(fsize * weight)
+        pct = (done_bytes / total_bytes * 100.0) if total_bytes > 0 else 100.0
+        task_manager.update(task, processed_bytes=done_bytes, progress=min(99.0, pct))
+        return
+
+    total_chunks = max(1, (fsize + _TRANSFER_CHUNK_SIZE - 1) // _TRANSFER_CHUNK_SIZE)
+    init_resp = await client.post(
+        f"{dst_node['url']}/api/fs/upload/init",
+        json={
+            "destination": dest_dir,
+            "filename": file_path.name,
+            "relative_path": rel_path,
+            "total_size": fsize,
+            "total_chunks": total_chunks,
+            "chunk_size": _TRANSFER_CHUNK_SIZE,
+        },
+        headers=dst_headers,
+    )
+    if init_resp.status_code >= 400:
+        raise RuntimeError(_extract_http_error(init_resp))
+    upload_id = str(init_resp.json()["upload_id"])
+    uploaded_so_far = 0
+    try:
+        for idx in range(total_chunks):
+            if task.cancel_event.is_set():
+                with suppress(Exception):
+                    await client.delete(
+                        f"{dst_node['url']}/api/fs/upload/{upload_id}",
+                        headers=dst_headers,
+                    )
+                raise asyncio.CancelledError()
+            chunk_bytes = await asyncio.to_thread(
+                _read_file_chunk,
+                file_path,
+                idx * _TRANSFER_CHUNK_SIZE,
+                _TRANSFER_CHUNK_SIZE,
+            )
+            chunk_resp = await client.put(
+                f"{dst_node['url']}/api/fs/upload/{upload_id}/chunk",
+                params={"index": idx},
+                content=chunk_bytes,
+                headers=dst_headers,
+            )
+            if chunk_resp.status_code >= 400:
+                raise RuntimeError(_extract_http_error(chunk_resp))
+            uploaded_so_far += len(chunk_bytes)
+            done_bytes = base_processed + int(uploaded_so_far * weight)
+            pct = (done_bytes / total_bytes * 100.0) if total_bytes > 0 else 100.0
+            task_manager.update(task, processed_bytes=done_bytes, progress=min(99.0, pct))
+        comp_resp = await client.post(
+            f"{dst_node['url']}/api/fs/upload/{upload_id}/complete",
+            headers=dst_headers,
+        )
+        if comp_resp.status_code >= 400:
+            raise RuntimeError(_extract_http_error(comp_resp))
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        with suppress(Exception):
+            await client.delete(
+                f"{dst_node['url']}/api/fs/upload/{upload_id}",
+                headers=dst_headers,
+            )
+        raise
+
+
 async def _collect_local_entries(
     source_paths: list[str],
     allowed_roots: list[Path],
-) -> list[tuple[Path, str, int]]:
+) -> tuple[list[tuple[Path, str, int]], list[str]]:
     items: list[tuple[Path, str, int]] = []
+    dirs: list[str] = []
     for raw in source_paths:
         src = resolve_safe_path(raw, allowed_roots)
         if not src.exists():
@@ -344,15 +477,17 @@ async def _collect_local_entries(
         if src.is_file():
             items.append((src, src.name, src.stat().st_size))
         elif src.is_dir():
-            for root, _dirs, files in os.walk(src, followlinks=False):
+            for root, _subdirs, files in os.walk(src, topdown=True, followlinks=False):
                 root_p = Path(root)
+                rel_dir = root_p.relative_to(src.parent).as_posix()
+                dirs.append(rel_dir)
                 for f in files:
                     fp = root_p / f
                     if fp.is_symlink() or not fp.is_file():
                         continue
                     rel = fp.relative_to(src.parent).as_posix()
                     items.append((fp, rel, fp.stat().st_size))
-    return items
+    return items, dirs
 
 
 async def _collect_remote_entries(
@@ -360,8 +495,9 @@ async def _collect_remote_entries(
     node: dict,
     headers: dict[str, str],
     source_paths: list[str],
-) -> list[tuple[str, str, int]]:
+) -> tuple[list[tuple[str, str, int]], list[str]]:
     items: list[tuple[str, str, int]] = []
+    dirs: list[str] = []
 
     async def _walk_dir(dir_path: str, prefix: str) -> None:
         resp = await client.get(
@@ -369,10 +505,14 @@ async def _collect_remote_entries(
             params={"path": dir_path, "show_hidden": "true"},
             headers=headers,
         )
-        resp.raise_for_status()
+        if resp.status_code >= 400:
+            raise RuntimeError(_extract_http_error(resp))
         for entry in resp.json().get("items", []):
+            if entry.get("is_symlink"):
+                continue
             rel = f"{prefix}/{entry['name']}" if prefix else entry["name"]
             if entry.get("is_dir"):
+                dirs.append(rel)
                 await _walk_dir(entry["path"], rel)
             else:
                 items.append((entry["path"], rel, int(entry.get("size") or 0)))
@@ -383,14 +523,18 @@ async def _collect_remote_entries(
             params={"path": raw},
             headers=headers,
         )
-        stat_resp.raise_for_status()
+        if stat_resp.status_code >= 400:
+            raise RuntimeError(_extract_http_error(stat_resp))
         entry = stat_resp.json().get("item") or {}
+        if entry.get("is_symlink"):
+            continue
         name = entry.get("name") or Path(raw).name
         if entry.get("is_dir"):
+            dirs.append(name)
             await _walk_dir(raw, name)
         else:
             items.append((raw, name, int(entry.get("size") or 0)))
-    return items
+    return items, dirs
 
 
 async def _run_node_transfer(
@@ -411,11 +555,11 @@ async def _run_node_transfer(
 
     try:
         if src_node is None:
-            local_entries = await _collect_local_entries(payload.source_paths, allowed_roots)
+            local_entries, dirs = await _collect_local_entries(payload.source_paths, allowed_roots)
             total_bytes = sum(sz for _, _, sz in local_entries)
             entries: list[tuple[str | Path, str, int]] = [(p, rel, sz) for p, rel, sz in local_entries]
         else:
-            remote_entries = await _collect_remote_entries(client, src_node, src_headers, payload.source_paths)
+            remote_entries, dirs = await _collect_remote_entries(client, src_node, src_headers, payload.source_paths)
             total_bytes = sum(sz for _, _, sz in remote_entries)
             entries = [(p, rel, sz) for p, rel, sz in remote_entries]
 
@@ -424,6 +568,17 @@ async def _run_node_transfer(
         dst_local_dir = resolve_safe_path(payload.dest_dir, allowed_roots) if dst_node is None else None
         if dst_local_dir is not None:
             dst_local_dir.mkdir(parents=True, exist_ok=True)
+
+        # Crea carpetas primero para conservar directorios vacíos
+        for rel_dir in dirs:
+            if task.cancel_event.is_set():
+                task_manager.update(task, status_value="cancelled")
+                return
+            if dst_node is None and dst_local_dir is not None:
+                target_dir = resolve_safe_path(str(dst_local_dir / rel_dir), allowed_roots)
+                target_dir.mkdir(parents=True, exist_ok=True)
+            elif dst_node is not None:
+                await _ensure_remote_dir(client, dst_node, dst_headers, payload.dest_dir, rel_dir)
 
         for src_ref, rel_path, fsize in entries:
             if task.cancel_event.is_set():
@@ -437,34 +592,7 @@ async def _run_node_transfer(
                     await asyncio.to_thread(shutil.copy2, str(src_ref), str(target))
                     processed += fsize
                 else:
-                    async with client.stream(
-                        "GET",
-                        f"{src_node['url']}/api/fs/download",
-                        params={"path": str(src_ref)},
-                        headers=src_headers,
-                    ) as resp:
-                        resp.raise_for_status()
-                        with open(target, "wb") as out:
-                            async for chunk in resp.aiter_bytes(chunk_size=1024 * 256):
-                                out.write(chunk)
-                                processed += len(chunk)
-                                pct = (processed / total_bytes * 100.0) if total_bytes > 0 else 100.0
-                                task_manager.update(task, processed_bytes=processed, progress=min(99.0, pct))
-            elif dst_node is not None:
-                filename = Path(rel_path).name
-                if src_node is None:
-                    with open(str(src_ref), "rb") as fh:
-                        up = await client.post(
-                            f"{dst_node['url']}/api/fs/upload",
-                            data={"destination": payload.dest_dir, "relative_path": rel_path},
-                            files={"file": (filename, fh, "application/octet-stream")},
-                            headers=dst_headers,
-                        )
-                        up.raise_for_status()
-                    processed += fsize
-                else:
-                    with tempfile.NamedTemporaryFile(delete=False) as tmp:
-                        tmp_path = tmp.name
+                    cancelled = False
                     try:
                         async with client.stream(
                             "GET",
@@ -472,19 +600,81 @@ async def _run_node_transfer(
                             params={"path": str(src_ref)},
                             headers=src_headers,
                         ) as resp:
-                            resp.raise_for_status()
-                            with open(tmp_path, "wb") as out:
+                            if resp.status_code >= 400:
+                                await resp.aread()
+                                raise RuntimeError(_extract_http_error(resp))
+                            with open(target, "wb") as out:
                                 async for chunk in resp.aiter_bytes(chunk_size=1024 * 256):
+                                    if task.cancel_event.is_set():
+                                        cancelled = True
+                                        break
                                     out.write(chunk)
                                     processed += len(chunk)
-                        with open(tmp_path, "rb") as fh:
-                            up = await client.post(
-                                f"{dst_node['url']}/api/fs/upload",
-                                data={"destination": payload.dest_dir, "relative_path": rel_path},
-                                files={"file": (filename, fh, "application/octet-stream")},
-                                headers=dst_headers,
-                            )
-                            up.raise_for_status()
+                                    pct = (processed / total_bytes * 100.0) if total_bytes > 0 else 100.0
+                                    task_manager.update(task, processed_bytes=processed, progress=min(99.0, pct))
+                    finally:
+                        if cancelled:
+                            with suppress(OSError):
+                                target.unlink(missing_ok=True)
+                    if cancelled:
+                        task_manager.update(task, status_value="cancelled")
+                        return
+            elif dst_node is not None:
+                if src_node is None:
+                    await _upload_file_to_node(
+                        client,
+                        dst_node,
+                        dst_headers,
+                        Path(src_ref),
+                        payload.dest_dir,
+                        rel_path,
+                        task,
+                        base_processed=processed,
+                        total_bytes=total_bytes,
+                        weight=1.0,
+                    )
+                    processed += fsize
+                else:
+                    with tempfile.NamedTemporaryFile(delete=False) as tmp:
+                        tmp_path = tmp.name
+                    try:
+                        dl_bytes = 0
+                        cancelled = False
+                        async with client.stream(
+                            "GET",
+                            f"{src_node['url']}/api/fs/download",
+                            params={"path": str(src_ref)},
+                            headers=src_headers,
+                        ) as resp:
+                            if resp.status_code >= 400:
+                                await resp.aread()
+                                raise RuntimeError(_extract_http_error(resp))
+                            with open(tmp_path, "wb") as out:
+                                async for chunk in resp.aiter_bytes(chunk_size=1024 * 256):
+                                    if task.cancel_event.is_set():
+                                        cancelled = True
+                                        break
+                                    out.write(chunk)
+                                    dl_bytes += len(chunk)
+                                    cur = processed + int(dl_bytes * 0.5)
+                                    pct = (cur / total_bytes * 100.0) if total_bytes > 0 else 100.0
+                                    task_manager.update(task, processed_bytes=cur, progress=min(99.0, pct))
+                        if cancelled:
+                            task_manager.update(task, status_value="cancelled")
+                            return
+                        await _upload_file_to_node(
+                            client,
+                            dst_node,
+                            dst_headers,
+                            Path(tmp_path),
+                            payload.dest_dir,
+                            rel_path,
+                            task,
+                            base_processed=processed + int(fsize * 0.5),
+                            total_bytes=total_bytes,
+                            weight=0.5,
+                        )
+                        processed += fsize
                     finally:
                         with suppress(OSError):
                             os.unlink(tmp_path)
@@ -506,15 +696,18 @@ async def _run_node_transfer(
                     json={"paths": payload.source_paths, "permanent": True},
                     headers=src_headers,
                 )
-                del_resp.raise_for_status()
+                if del_resp.status_code >= 400:
+                    raise RuntimeError(_extract_http_error(del_resp))
 
         task_manager.update(
             task,
             processed_bytes=total_bytes or processed,
             progress=100.0,
             status_value="completed",
-            result={"count": len(entries), "mode": payload.mode},
+            result={"count": len(entries), "dirs": len(dirs), "mode": payload.mode},
         )
+    except asyncio.CancelledError:
+        task_manager.update(task, status_value="cancelled")
     except Exception as exc:
         task_manager.update(task, status_value="error", error=str(exc))
 
@@ -541,17 +734,41 @@ async def transfer_between_nodes(
         if dst_node is None:
             raise HTTPException(status_code=404, detail="Servidor destino no encontrado")
 
+    elevated = get_elevation_expiry(request, user) is not None
     if src_node is None or dst_node is None:
         allowed_roots = get_allowed_roots(user)
         local_paths: list[Path] = []
         if dst_node is None:
-            local_paths.append(resolve_safe_path(payload.dest_dir, allowed_roots))
+            dst_path = resolve_safe_path(payload.dest_dir, allowed_roots)
+            if not dst_path.exists():
+                raise HTTPException(status_code=404, detail="Carpeta destino no encontrada")
+            if not dst_path.is_dir():
+                raise HTTPException(status_code=400, detail="La ruta destino no es una carpeta")
+            local_paths.append(dst_path)
         if src_node is None and payload.mode == "move":
             local_paths.extend(resolve_safe_path(p, allowed_roots) for p in payload.source_paths)
         if local_paths:
             require_elevation_if_needed(request, user, paths=local_paths)
 
-    elevated = get_elevation_expiry(request, user) is not None
+    if dst_node is not None:
+        client = _get_proxy_client()
+        try:
+            stat_resp = await client.get(
+                f"{dst_node['url']}/api/fs/stat",
+                params={"path": payload.dest_dir},
+                headers=_agent_headers(dst_node, user, elevated),
+            )
+        except httpx.RequestError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"No se pudo conectar con el agente '{dst_node['name']}': {exc}",
+            ) from exc
+        if stat_resp.status_code >= 400:
+            code = stat_resp.status_code if stat_resp.status_code < 500 else 502
+            raise HTTPException(status_code=code, detail=_extract_http_error(stat_resp))
+        if not (stat_resp.json().get("item") or {}).get("is_dir"):
+            raise HTTPException(status_code=400, detail="La ruta destino no es una carpeta")
+
     src_label = src_node["name"] if src_node else "local"
     dst_label = dst_node["name"] if dst_node else "local"
     action_label = "Mover" if payload.mode == "move" else "Copiar"

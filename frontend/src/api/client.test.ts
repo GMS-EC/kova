@@ -85,4 +85,34 @@ describe('api client', () => {
     const headers = init?.headers as Record<string, string>;
     expect(headers['X-Kova-Node']).toBe('7');
   });
+
+  it('listDirForNode overrides active node header including null for local', async () => {
+    setApiNodeId(7);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ current_path: '/', root_id: 'r', breadcrumbs: [], items: [], total: 0 }, 200))
+      .mockResolvedValueOnce(jsonResponse({ current_path: '/', root_id: 'r', breadcrumbs: [], items: [], total: 0 }, 200));
+
+    await api.listDirForNode(null, '/', false, 'name', 'asc');
+    const localHeaders = fetchMock.mock.calls[0][1]?.headers as Record<string, string>;
+    expect(localHeaders['X-Kova-Node']).toBeUndefined();
+
+    await api.listDirForNode(3, '/', false, 'name', 'asc');
+    const remoteHeaders = fetchMock.mock.calls[1][1]?.headers as Record<string, string>;
+    expect(remoteHeaders['X-Kova-Node']).toBe('3');
+  });
+
+  it('cancelTask routes cancellation to explicit nodeIdOverride', async () => {
+    setApiNodeId(7);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ task: { id: 'abc', status: 'cancelled' } }, 200))
+      .mockResolvedValueOnce(jsonResponse({ task: { id: 'xyz', status: 'cancelled' } }, 200));
+
+    await api.cancelTask('abc', null);
+    const localHeaders = fetchMock.mock.calls[0][1]?.headers as Record<string, string>;
+    expect(localHeaders['X-Kova-Node']).toBeUndefined();
+
+    await api.cancelTask('xyz', 7);
+    const remoteHeaders = fetchMock.mock.calls[1][1]?.headers as Record<string, string>;
+    expect(remoteHeaders['X-Kova-Node']).toBe('7');
+  });
 });
