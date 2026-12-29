@@ -4,6 +4,17 @@ Todos los cambios notables de **Kova** se documentan en este archivo.
 
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y este proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.1.1] - 2026-12-28
+
+### Corregido
+- **Enlaces públicos HTTP en agentes remotos:** soporte completo para crear, listar, navegar, descargar (archivo o carpeta `.zip`), usar *File Drop* y proteger contra *path traversal* (`403`) en archivos y carpetas alojados en un `kova-agent`. Añade la columna `node_id` en `shares` y muestra la insignia del servidor en **Compartido**.
+- **Transferencias entre servidores y conexión servidor ↔ agente:**
+  - `listDirForNode(null, ...)` y `cancelTask(..., nodeId)` ahora respetan `nodeIdOverride`, evitando filtrar `X-Kova-Node` cuando se selecciona el servidor local desde un agente remoto.
+  - Doble conexión WebSocket a `/ws/tasks` (siempre escucha el servidor principal y, si hay un agente activo, también el del agente) para mostrar progreso, errores, cancelación correcta y auto-refresco del doble panel.
+  - Pre-validación de la carpeta destino (`404`/`400`) antes de iniciar la tarea en segundo plano, preservación de carpetas vacías (creación explícita en destino y sin pérdida en **Mover**), subida por chunks (5 MB) para archivos mayores de 10 MB, omisión de symlinks, cancelación a mitad de descarga con limpieza de temporales y propagación del mensaje `detail` real ante errores del agente.
+  - Proxy de los endpoints de Samba (`/api/shares/smb/*`) hacia el agente remoto activo y recarga automática de **Papelera** y **Compartido** al cambiar de servidor.
+- **Terminal SSH en la barra lateral:** se oculta el botón **Terminal SSH** cuando `TERMINAL_ENABLED` no está habilitado (`false`).
+
 ## [1.1.0] - 2026-12-28
 
 ### Añadido
